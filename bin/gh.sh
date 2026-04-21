@@ -215,9 +215,11 @@ setup() {
   printf '    Metadata:       Read-only\n'
   printf '\n'
   printf 'Click "Create GitHub App".\n'
+  printf 'On success you will land on a page showing: App ID, Client ID, Client secrets.\n'
   prompt _pause "press enter when the app is created"
 
   # --- Step 5: App ID ---
+  printf '\nThe App ID is shown near the top of the registration success page (a small integer).\n\n'
   prompt setup_app_id "App ID"
   while [ -z "$setup_app_id" ]; do
     printf 'App ID is required.\n'

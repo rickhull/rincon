@@ -68,7 +68,7 @@ to override.
 
 ## Minting Flow
 
-`bin/rincon mint_token` (implemented in `bin/rincon.github.gh.sh`):
+`bin/rincon mint_token` (implemented in `bin/gh.sh`):
 
 1. Load `rincon.config` from XDG
 2. Read `RINCON_GH_APP_ID` and `RINCON_GH_APP_PEM_FILE`
