@@ -3,7 +3,7 @@
 
 set -eu
 
-script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
+script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 home_dir=${HOME:-}
 xdg_config_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
 default_env_file=${xdg_config_home}/rincon/rincon.config
@@ -68,6 +68,7 @@ actions:
     ensure_setup                    # required args: none
     mint_token                      # required args: none (repo=... required if installation id is not configured)
     verify                          # required args: route selector (forge=... or host=... or cli=...)
+    shell                           # required args: route selector (mints token, spawns subshell with GH_TOKEN)
 
   operations:
     list_repos                      # required args: route selector (repos accessible to this app installation)
@@ -126,7 +127,7 @@ print_diagnostics() {
   printf '%s\n' "Rincon Diagnostics"
   printf '%s\n' ""
   printf 'user: %s\n' "$user_name"
-  printf 'repo_root: %s\n' "$(CDPATH= cd "$script_dir/.." && pwd)"
+  printf 'repo_root: %s\n' "$(CDPATH='' cd "$script_dir/.." && pwd)"
   printf 'script_dir: %s\n' "$script_dir"
   printf 'forge: %s\n' "$forge"
   printf 'host: %s\n' "$host"
@@ -226,8 +227,12 @@ resolve_defaults() {
 }
 
 load_env_file
+
+# Conditional exports: tolerate a false test result from set -e here.
+set +e
 [ -n "${GH_TOKEN:-}" ] && export GH_TOKEN
 [ -n "${GITHUB_TOKEN:-}" ] && export GITHUB_TOKEN
+set -e
 
 [ $# -gt 0 ] || {
   print_usage
@@ -268,7 +273,7 @@ done
 is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
 case $action in
-  diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_repos|list_open|create|comment) ;;
+  diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_repos|list_open|create|comment|shell) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
@@ -284,7 +289,7 @@ case $action in
 esac
 
 case $action in
-  start_over|setup_wizard|ensure_setup|mint_token)
+  start_over|setup_wizard|ensure_setup|mint_token|shell)
     [ -n "$host" ] || host=github.com
     ;;
 esac
@@ -294,6 +299,19 @@ resolve_defaults
 [ -n "$host" ] || case $forge in gitea|forgejo) fatal_error FATAL_ERROR_MISSING "host for forge=$forge" ;; esac
 [ -n "$host" ] && is_word "${host%%.*}" >/dev/null 2>&1 || true
 is_word "$cli" || fatal_error FATAL_ERROR_BAD_ARG "cli=$cli"
+
+adapter="$script_dir/$cli.sh"
+[ -x "$adapter" ] || fatal_error FATAL_ERROR_UNAVAILABLE "adapter=$forge/$cli"
+
+# shell: mint (or reuse cached) token, spawn a subshell with GH_TOKEN exported
+if [ "$action" = shell ]; then
+  export RINCON_FORGE=$forge RINCON_HOST=$host RINCON_CLI=$cli
+  export RINCON_ARTIFACT=$artifact RINCON_ACTION=mint_token
+  GH_TOKEN=$("$adapter") || fatal_error FATAL_ERROR_BAD_RESPONSE "mint_token failed"
+  export GH_TOKEN
+  exec "${SHELL:-/bin/sh}"
+fi
+
 is_word "$artifact" || fatal_error FATAL_ERROR_BAD_ARG "artifact=$artifact"
 case $limit in ''|*[!0-9]*) fatal_error FATAL_ERROR_BAD_ARG "limit=$limit" ;; esac
 case $dry_run in 0|1) ;; *) fatal_error FATAL_ERROR_BAD_ARG "dry_run=$dry_run" ;; esac
@@ -303,25 +321,15 @@ case $artifact in
   *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$artifact" ;;
 esac
 
-adapter="$script_dir/$cli.sh"
-[ -x "$adapter" ] || fatal_error FATAL_ERROR_UNAVAILABLE "adapter=$forge/$cli"
-
-export RINCON_FORGE=$forge
-export RINCON_HOST=$host
-export RINCON_CLI=$cli
-export RINCON_ARTIFACT=$artifact
-export RINCON_ACTION=$action
-export RINCON_REPO=$repo
-export RINCON_TITLE=$title
-export RINCON_BODY=$body
-export RINCON_COMMENT_BODY=$comment_body
-export RINCON_BASE_BRANCH=$base_branch
-export RINCON_HEAD_BRANCH=$head_branch
-export RINCON_STATE=$state
-export RINCON_LIMIT=$limit
-export RINCON_NUMBER=$number
-export RINCON_DRY_RUN=$dry_run
-export RINCON_LABEL=$label
-export RINCON_MARKER=$marker
+RINCON_FORGE=$forge        RINCON_HOST=$host              RINCON_CLI=$cli
+RINCON_ARTIFACT=$artifact  RINCON_ACTION=$action          RINCON_REPO=$repo
+RINCON_TITLE=$title        RINCON_BODY=$body              RINCON_COMMENT_BODY=$comment_body
+RINCON_BASE_BRANCH=$base_branch  RINCON_HEAD_BRANCH=$head_branch
+RINCON_STATE=$state        RINCON_LIMIT=$limit            RINCON_NUMBER=$number
+RINCON_DRY_RUN=$dry_run    RINCON_LABEL=$label            RINCON_MARKER=$marker
+export RINCON_FORGE RINCON_HOST RINCON_CLI RINCON_ARTIFACT RINCON_ACTION \
+       RINCON_REPO RINCON_TITLE RINCON_BODY RINCON_COMMENT_BODY \
+       RINCON_BASE_BRANCH RINCON_HEAD_BRANCH RINCON_STATE RINCON_LIMIT \
+       RINCON_NUMBER RINCON_DRY_RUN RINCON_LABEL RINCON_MARKER
 
 exec "$adapter" "$@"

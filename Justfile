@@ -18,7 +18,15 @@ _ensure_tea:
   fi
 
 test:
+  just shellcheck
   just verify
+
+shellcheck:
+  @if command -v shellcheck >/dev/null 2>&1; then \
+    shellcheck --severity=warning --exclude=SC2154 bin/rincon bin/forge bin/*.sh; \
+  else \
+    printf 'shellcheck: not installed, skipping\n'; \
+  fi
 
 diagnostics:
   @rincon diagnostics

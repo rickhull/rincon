@@ -216,7 +216,7 @@ setup_wizard() {
   _default_installation_id=$(config_val RINCON_GH_INSTALLATION_ID)
   _default_pem_fingerprint=$(config_val RINCON_GH_PEM_FINGERPRINT)
 
-  repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+  repo_root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
   example_cfg="${repo_root}/example.config"
   if [ -f "$example_cfg" ]; then
     [ -n "$_default_app_name" ] || _default_app_name=$(grep "^RINCON_GH_APP_NAME=" "$example_cfg" | cut -d= -f2-)
@@ -389,7 +389,8 @@ start_over() {
     confirm "Clear and start over?"
   fi
 
-  for f in "$cfg" "$pem"; do
+  tok="$rincon_config_dir/token"
+  for f in "$cfg" "$pem" "$tok"; do
     if [ -f "$f" ]; then
       printf "rm %s\n" "$f"
       rm "$f"
@@ -398,12 +399,50 @@ start_over() {
   setup_wizard
 }
 
+token_cache_file() {
+  printf '%s\n' "${RINCON_TOKEN_FILE:-${rincon_config_dir}/token}"
+}
+
+# Read cached token if present and not expiring within 60s.
+# Prints token on stdout and returns 0; else returns 1.
+read_cached_token() {
+  f=$(token_cache_file)
+  [ -f "$f" ] || return 1
+  cached_token=$(sed -n '1p' "$f" 2>/dev/null || true)
+  cached_exp=$(sed -n '2p' "$f" 2>/dev/null || true)
+  [ -n "$cached_token" ] || return 1
+  [ -n "$cached_exp" ] || return 1
+  case $cached_exp in ''|*[!0-9]*) return 1 ;; esac
+  now=$(date -u +%s)
+  [ "$cached_exp" -gt "$((now + 60))" ] || return 1
+  printf '%s\n' "$cached_token"
+}
+
+write_cached_token() {
+  tok=$1
+  exp_epoch=$2
+  f=$(token_cache_file)
+  dir=$(dirname "$f")
+  [ -d "$dir" ] || mkdir -p "$dir"
+  tmp="$f.tmp.$$"
+  ( umask 077; printf '%s\n%s\n' "$tok" "$exp_epoch" >"$tmp" )
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$f"
+}
+
 mint_token() {
   need_cmd openssl
   need_cmd curl
   need_cmd jq
-  load_app_env
 
+  if [ "${RINCON_TOKEN_REFRESH:-0}" != "1" ]; then
+    if cached=$(read_cached_token); then
+      printf '%s\n' "$cached"
+      return 0
+    fi
+  fi
+
+  load_app_env
   jwt=$(build_app_jwt)
   installation_id=${RINCON_GH_INSTALLATION_ID:-}
   [ -n "$installation_id" ] || installation_id=$(resolve_installation_id "$jwt")
@@ -413,11 +452,26 @@ mint_token() {
     -H "Accept: application/vnd.github+json" \
     "$base/app/installations/$installation_id/access_tokens")
   token=$(printf '%s' "$resp" | jq -r '.token // empty')
+  expires_at=$(printf '%s' "$resp" | jq -r '.expires_at // empty')
   [ -n "$token" ] || fatal_error FATAL_ERROR_BAD_RESPONSE "token missing from GitHub response"
+
+  exp_epoch=
+  if [ -n "$expires_at" ]; then
+    exp_epoch=$(date -u -d "$expires_at" +%s 2>/dev/null || true)
+  fi
+  [ -n "$exp_epoch" ] || exp_epoch=$(( $(date -u +%s) + 3300 ))
+  write_cached_token "$token" "$exp_epoch" || true
+
   printf '%s\n' "$token"
 }
 
 # ---- Operation-time actions ----
+
+ensure_token() {
+  [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] && return 0
+  GH_TOKEN=$(mint_token)
+  export GH_TOKEN
+}
 
 verify() {
   need_cmd gh
@@ -425,6 +479,7 @@ verify() {
   if [ "${RINCON_DRY_RUN:-0}" = 1 ]; then
     return 0
   fi
+  ensure_token
   gh auth status >/dev/null 2>&1 || fatal_error FATAL_ERROR_UNAVAILABLE "gh_auth"
 }
 
@@ -490,6 +545,7 @@ check_auth() {
     return 0
   fi
 
+  ensure_token 2>/dev/null || true
   status=$(run_capture gh_auth gh auth status --hostname "${RINCON_HOST:-github.com}")
   output=$(read_capture_out gh_auth)
   error=$(read_capture_err gh_auth)
