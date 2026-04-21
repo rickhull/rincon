@@ -32,14 +32,11 @@ install-tea:
   @'{{tea_path}}' --version >/dev/null
   @printf '%s\n' '{{tea_path}}'
 
-status:
-  rincon status
+check-auth:
+  rincon check_auth forge=github cli=gh artifact=issue
 
-status-auth:
-  rincon status_auth forge=github cli=gh artifact=issue
-
-kitchen-sink repo="OWNER/REPO":
-  rincon kitchen_sink forge=github cli=gh artifact=issue repo='{{repo}}'
+check-all repo="OWNER/REPO":
+  rincon check_all forge=github cli=gh artifact=issue repo='{{repo}}'
 
 dry-run-pr repo title body base_branch="main" head_branch="rincon/test":
   rincon create forge=github cli=gh artifact=pull_request dry_run=1 repo='{{repo}}' base_branch='{{base_branch}}' head_branch='{{head_branch}}' title='{{title}}' body='{{body}}'

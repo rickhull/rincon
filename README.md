@@ -60,12 +60,12 @@ The first concrete adapter is `github + gh`, supporting:
 - `list_open artifact=issue`
 - `create artifact=issue`
 - `comment artifact=issue`
-- `status`
-- `status_auth`
-- `status_git`
-- `status_repo`
-- `status_label`
-- `kitchen_sink`
+- `tools`
+- `check_auth`
+- `check_git`
+- `check_repo`
+- `check_label`
+- `check_all`
 
 Rincon self-tags its artifacts with two concepts:
 
@@ -112,10 +112,10 @@ Then use `systemctl --user` for service/timer management.
 Useful diagnostics:
 
 ```sh
-bin/rincon status
-bin/rincon status_auth forge=github artifact=issue repo=OWNER/REPO
-bin/rincon status_repo forge=github artifact=issue repo=OWNER/REPO
-bin/rincon kitchen_sink forge=github artifact=issue repo=OWNER/REPO
+bin/rincon tools
+bin/rincon check_auth forge=github artifact=issue repo=OWNER/REPO
+bin/rincon check_repo forge=github artifact=issue repo=OWNER/REPO
+bin/rincon check_all forge=github artifact=issue repo=OWNER/REPO
 ```
 
 Install/bootstrap helpers:
@@ -128,12 +128,12 @@ bin/rincon mint_token repo=OWNER/REPO
 
 The diagnostics are split on purpose:
 
-- `status`: local CLI availability and versions (`gh`, `glab`, `tea`, and core tools)
-- `status_auth`: host-specific CLI auth state
-- `status_git`: local git worktree and origin information
-- `status_repo`: remote repository access via the selected CLI
-- `status_label`: configured label lookup on the target repo
-- `kitchen_sink`: all obvious checks aggregated into one JSON document
+- `tools`: local CLI availability (`tool: path` or `tool: not found`)
+- `check_auth`: host-specific CLI auth state
+- `check_git`: local git worktree and origin information
+- `check_repo`: remote repository access via the selected CLI
+- `check_label`: configured label lookup on the target repo
+- `check_all`: all obvious checks aggregated into one JSON document
 
 Example dry runs:
 

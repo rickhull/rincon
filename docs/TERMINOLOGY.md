@@ -89,13 +89,13 @@ auth, and target-repository state.
 Examples:
 
 - `status`
-- `status_auth`
-- `status_git`
-- `status_repo`
-- `status_label`
-- `kitchen_sink`
+- `check_auth`
+- `check_git`
+- `check_repo`
+- `check_label`
+- `check_all`
 
-`kitchen_sink` is the broad preflight action. It aggregates the obvious checks
+`check_all` is the broad preflight action. It aggregates the obvious checks
 for the current `(forge, host, cli)` selection into one JSON object.
 
 ## Label

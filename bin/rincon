@@ -27,7 +27,7 @@ forge=${RINCON_FORGE:-}
 host=${RINCON_HOST:-}
 cli=${RINCON_CLI:-}
 artifact=${RINCON_ARTIFACT:-pull_request}
-subcommand=
+action=
 repo=${RINCON_REPO:-}
 title=${RINCON_TITLE:-}
 body=${RINCON_BODY:-}
@@ -50,16 +50,36 @@ fatal_error() {
 
 print_usage() {
   cat <<EOF
-usage: bin/rincon <subcommand> [key=value ...]
+usage: bin/rincon <action> [key=value ...]
 
 quick start:
+  bin/rincon tools
   bin/rincon diagnostics
-  bin/rincon status
   bin/rincon verify host=github.com
 
-subcommands:
-  no adapter required: diagnostics, status
-  adapter required: github_app, ensure_github_app, mint_token, verify, status_auth, status_repo, status_label, status_git, kitchen_sink, list_open, create, comment
+actions:
+  no-arg local checks:
+    tools                           # required args: none
+    diagnostics                     # required args: none
+
+  app registration and installation:
+    github_app                      # required args: none
+    ensure_github_app               # required args: none
+    mint_token                      # required args: none (repo=... required if installation id is not configured)
+    verify                          # required args: route selector (forge=... or host=... or cli=...)
+
+  operations:
+    list_open                       # required args: route selector + repo=...
+    create                          # required args: route selector + repo=... + title=... + body=...
+                                    # pull_request also requires: head_branch=...
+    comment                         # required args: route selector + repo=... + number=... + comment_body=...
+
+  deeper checks:
+    check_auth                      # required args: route selector
+    check_git                       # required args: route selector
+    check_repo                      # required args: route selector (+ repo=... for meaningful result)
+    check_label                     # required args: route selector (+ repo=... for meaningful result)
+    check_all                       # required args: route selector (+ repo=... for full checks)
 EOF
 }
 
@@ -67,64 +87,16 @@ cmd_path() {
   command -v "$1" 2>/dev/null || true
 }
 
-tool_version_arg() {
-  case $1 in
-    go|openssl) printf '%s\n' version ;;
-    *) printf '%s\n' --version ;;
-  esac
-}
-
-print_status() {
+print_tools() {
   tools="gh glab tea jq git just go openssl curl"
-  jq_bin=$(cmd_path jq)
-
-  if [ -z "$jq_bin" ]; then
-    printf '%s\n' "tool  found  path"
-    printf '%s\n' "----  -----  ----"
-    for t in $tools; do
-      p=$(cmd_path "$t")
-      if [ -n "$p" ]; then
-        printf '%s  yes  %s\n' "$t" "$p"
-      else
-        printf '%s  no   -\n' "$t"
-      fi
-    done
-    return 0
-  fi
-
-  json='{}'
   for t in $tools; do
     p=$(cmd_path "$t")
     if [ -n "$p" ]; then
-      arg=$(tool_version_arg "$t")
-      err_file=$(mktemp)
-      if out=$("$t" "$arg" 2>"$err_file"); then
-        rc=0
-      else
-        rc=$?
-        out=
-      fi
-      err=$(cat "$err_file" 2>/dev/null || true)
-      rm -f "$err_file"
-      first=$(printf '%s\n' "$out" | head -n1)
-      json=$(
-        printf '%s\n' "$json" | "$jq_bin" \
-          --arg tool "$t" \
-          --arg path "$p" \
-          --arg version "$first" \
-          --arg stderr "$err" \
-          --argjson status "$rc" \
-          '. + {($tool): {found:true, path:$path, status:$status, version:$version, stderr:$stderr}}'
-      )
+      printf '%s: %s\n' "$t" "$p"
     else
-      json=$(
-        printf '%s\n' "$json" | "$jq_bin" \
-          --arg tool "$t" \
-          '. + {($tool): {found:false, path:"", status:127, version:"", stderr:"not found"}}'
-      )
+      printf '%s: not found\n' "$t"
     fi
   done
-  printf '%s\n' "$json"
 }
 
 is_word() {
@@ -260,7 +232,7 @@ load_env_file
   exit 0
 }
 
-subcommand=$1
+action=$1
 shift
 
 while [ $# -gt 0 ]; do
@@ -291,25 +263,25 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-is_word "$subcommand" || fatal_error FATAL_ERROR_BAD_ARG "subcommand=$subcommand"
+is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
-case $subcommand in
-  diagnostics|github_app|ensure_github_app|mint_token|verify|status|status_auth|status_repo|status_label|status_git|kitchen_sink|list_open|create|comment) ;;
-  *) fatal_error FATAL_ERROR_UNSUPPORTED "subcommand=$subcommand" ;;
+case $action in
+  diagnostics|github_app|ensure_github_app|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_open|create|comment) ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
-case $subcommand in
+case $action in
   diagnostics)
     print_diagnostics
     exit 0
     ;;
-  status)
-    print_status
+  tools)
+    print_tools
     exit 0
     ;;
 esac
 
-case $subcommand in
+case $action in
   github_app|ensure_github_app|mint_token)
     [ -n "$host" ] || host=github.com
     ;;
@@ -336,7 +308,7 @@ export RINCON_FORGE=$forge
 export RINCON_HOST=$host
 export RINCON_CLI=$cli
 export RINCON_ARTIFACT=$artifact
-export RINCON_ACTION=$subcommand
+export RINCON_ACTION=$action
 export RINCON_REPO=$repo
 export RINCON_TITLE=$title
 export RINCON_BODY=$body

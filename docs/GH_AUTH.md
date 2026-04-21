@@ -288,7 +288,7 @@ Useful recipes:
 - `just gh-app-token ruby/ruby`
   - print a fresh token only
 - `just gh-kitchen-sink ruby/ruby`
-  - mint token and run `kitchen_sink`
+  - mint token and run `check_all`
 - `just gh-list-open ruby/ruby`
   - mint token and run `list_open`
 
@@ -308,7 +308,7 @@ Rincon’s current status actions should eventually distinguish:
 - token expiry timestamp
 - remote repo reachable with current token
 
-This is the right place for `kitchen_sink` to report both auth-source state and
+This is the right place for `check_all` to report both auth-source state and
 effective runtime capability.
 
 ## Failure Cases to Handle Explicitly
@@ -350,7 +350,7 @@ User-level `systemd` shape:
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/rincon/env
-ExecStart=%h/git/rincon/bin/rincon kitchen_sink forge=github artifact=issue repo=OWNER/REPO
+ExecStart=%h/git/rincon/bin/rincon check_all forge=github artifact=issue repo=OWNER/REPO
 ```
 
 The project defaults to user-level units and XDG locations, but the same flow

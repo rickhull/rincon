@@ -323,7 +323,7 @@ status_tools() {
     }'
 }
 
-status_auth() {
+check_auth() {
   gh_path=$(cmd_path gh)
   if [ -z "$gh_path" ]; then
     jq -n --arg host "${RINCON_HOST:-}" '{host:$host, ok:false, status:127, error:"gh not found"}'
@@ -353,7 +353,7 @@ status_auth() {
     '{host:$host, ok:$ok, status:$status, active:$active, token_valid:$token_valid, account:$account, stdout:$output, stderr:$error}'
 }
 
-status_git() {
+check_git() {
   git_path=$(cmd_path git)
   if [ -z "$git_path" ]; then
     jq -n '{found:false, status:127, error:"git not found"}'
@@ -380,7 +380,7 @@ status_git() {
     '{found:$found, inside_work_tree:$inside_work_tree, inside_status:$inside_status, branch_status:$branch_status, origin_status:$origin_status, branch:$branch, origin:$origin, stderr:{inside:$inside_err, branch:$branch_err, origin:$origin_err}}'
 }
 
-status_repo() {
+check_repo() {
   repo_present=false
   [ -n "${RINCON_REPO:-}" ] && repo_present=true
   if [ "$repo_present" != true ]; then
@@ -412,7 +412,7 @@ status_repo() {
   fi
 }
 
-status_label() {
+check_label() {
   repo_present=false
   [ -n "${RINCON_REPO:-}" ] && repo_present=true
   if [ "$repo_present" != true ]; then
@@ -444,14 +444,14 @@ status_label() {
   fi
 }
 
-kitchen_sink() {
+check_all() {
   jq -n \
     --argjson base "$(status_base)" \
     --argjson tools "$(status_tools)" \
-    --argjson auth "$(status_auth)" \
-    --argjson git "$(status_git)" \
-    --argjson repo "$(status_repo)" \
-    --argjson label "$(status_label)" \
+    --argjson auth "$(check_auth)" \
+    --argjson git "$(check_git)" \
+    --argjson repo "$(check_repo)" \
+    --argjson label "$(check_label)" \
     '{
       base:$base,
       tools:$tools,
@@ -587,11 +587,11 @@ case ${RINCON_ACTION:-} in
   verify) verify ;;
   status) status_base ;;
   status_tools) status_tools ;;
-  status_auth) status_auth ;;
-  status_git) status_git ;;
-  status_repo) status_repo ;;
-  status_label) status_label ;;
-  kitchen_sink) kitchen_sink ;;
+  check_auth) check_auth ;;
+  check_git) check_git ;;
+  check_repo) check_repo ;;
+  check_label) check_label ;;
+  check_all) check_all ;;
   list_open) verify; do_list_open ;;
   create)
     verify
