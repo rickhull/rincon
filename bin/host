@@ -1,0 +1,146 @@
+#!/bin/sh
+# Query host metadata from hosts.config.
+# Usage:
+#   bin/host list
+#   bin/host status
+#   bin/host <host> [<field>]
+
+set -e
+
+SCRIPT_DIR=${0%/*}
+[ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR=.
+HOSTS_ENV="${HOSTS_ENV:-$SCRIPT_DIR/../hosts.config}"
+
+cli_for_forge() {
+  case $1 in
+    github) printf '%s\n' gh ;;
+    gitlab) printf '%s\n' glab ;;
+    gitea|forgejo|codeberg) printf '%s\n' tea ;;
+    *) return 1 ;;
+  esac
+}
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  printf 'usage: bin/host list\n       bin/host status\n       bin/host <host> [<field>]\n' >&2
+  exit 1
+fi
+
+if [ "$1" = "list" ]; then
+  awk -F= '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      host = m[1]
+      seen[host] = 1
+    }
+    END { for (host in seen) print host }
+  ' "$HOSTS_ENV" | sort
+  exit 0
+fi
+
+if [ "$1" = "status" ]; then
+  printf '%-18s  %-12s  %-10s  %-8s  %s\n' host slug forge cli name
+  printf '%-18s  %-12s  %-10s  %-8s  %s\n' ---- ---- ----- --- ----
+  "$0" list | while read -r host; do
+    slug=$("$0" "$host" slug 2>/dev/null || true)
+    forge=$("$0" "$host" forge 2>/dev/null || true)
+    cli=$("$0" "$host" cli 2>/dev/null || true)
+    name=$("$0" "$host" name 2>/dev/null || true)
+    printf '%-18s  %-12s  %-10s  %-8s  %s\n' "$host" "${slug:--}" "${forge:--}" "${cli:--}" "${name:--}"
+  done
+  exit 0
+fi
+
+host="$1"
+field="${2:-}"
+default_slug=${host%.*}
+[ "$default_slug" = "$host" ] && default_slug=$host
+
+eval "$(awk -F= -v host="$host" '
+  /^[[:space:]]*$/ { next }
+  {
+    if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+    h = m[1]
+    f = m[2]
+    if (h != host) next
+    v = substr($0, index($0, "=") + 1)
+    gsub(/'\''/, "'\''\\'\'''\''", v)
+    printf "host_%s='\''%s'\''\n", f, v
+    found = 1
+  }
+  END { if (!found) print "host__missing=1" }
+' "$HOSTS_ENV")"
+
+if [ "${host__missing:-}" = "1" ]; then
+  printf 'bin/host: unknown host: %s\n' "$host" >&2
+  exit 1
+fi
+
+case "$field" in
+  "")
+    awk -F= -v host="$host" '
+      /^[[:space:]]*$/ { next }
+      {
+        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+        if (m[1] != host) next
+        printf "%s=%s\n", m[2], substr($0, index($0, "=") + 1)
+      }
+    ' "$HOSTS_ENV"
+    slug="$(eval "printf '%s' \"\${host_slug:-}\"")"
+    shortname="$(eval "printf '%s' \"\${host_shortname:-}\"")"
+    if [ -n "$slug" ]; then
+      printf 'slug=%s\n' "$slug"
+      printf 'shortname=%s\n' "$slug"
+    elif [ -n "$shortname" ]; then
+      printf 'slug=%s\n' "$shortname"
+      printf 'shortname=%s\n' "$shortname"
+    else
+      printf 'slug=%s\n' "$default_slug"
+      printf 'shortname=%s\n' "$default_slug"
+    fi
+    raw_cli="$(eval "printf '%s' \"\${host_cli:-}\"")"
+    if [ -z "$raw_cli" ]; then
+      forge_val="$(eval "printf '%s' \"\${host_forge:-}\"")"
+      if [ -n "$forge_val" ]; then
+        derived_cli="$(cli_for_forge "$forge_val" 2>/dev/null || true)"
+        [ -n "$derived_cli" ] && printf 'cli=%s\n' "$derived_cli"
+      fi
+    fi
+    ;;
+  slug|shortname)
+    slug="$(eval "printf '%s' \"\${host_slug:-}\"")"
+    shortname="$(eval "printf '%s' \"\${host_shortname:-}\"")"
+    if [ -n "$slug" ]; then
+      printf '%s\n' "$slug"
+    elif [ -n "$shortname" ]; then
+      printf '%s\n' "$shortname"
+    else
+      printf '%s\n' "$default_slug"
+    fi
+    ;;
+  cli)
+    val="$(eval "printf '%s' \"\${host_cli:-}\"")"
+    if [ -z "$val" ]; then
+      forge_val="$(eval "printf '%s' \"\${host_forge:-}\"")"
+      [ -n "$forge_val" ] || {
+        printf 'bin/host: no field cli for host: %s\n' "$host" >&2
+        exit 1
+      }
+      val="$(cli_for_forge "$forge_val" 2>/dev/null || true)"
+      [ -n "$val" ] || {
+        printf 'bin/host: no cli mapping for forge: %s\n' "$forge_val" >&2
+        exit 1
+      }
+    fi
+    printf '%s\n' "$val"
+    ;;
+  *)
+    var="host_${field}"
+    val="$(eval "printf '%s' \"\${${var}:-}\"")"
+    if [ -z "$val" ]; then
+      printf 'bin/host: no field %s for host: %s\n' "$field" "$host" >&2
+      exit 1
+    fi
+    printf '%s\n' "$val"
+    ;;
+esac

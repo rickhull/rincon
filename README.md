@@ -1,29 +1,158 @@
 # Rincon
 
-## Agentic LLM Pull Request workflow
+Rincon is a dispatcher for agent-managed repository artifacts: pull requests
+first, then issues, across multiple forge families. The current prototype
+resolves a `forge` to a default `(host, cli)` pair and then drives that CLI.
 
-For open source projects hosted on github, gitlab, etc, there are web-based workflows
-for submitting issues, bug reports, feature requests, or full-on code changes via
-pull requests or merge requests.  These will be referred to as `artifacts`.
+## Scope
 
-These artifact-driven web workflows are useful for collaboration, commentary,
-code review, and visualization, particularly in a public arena.
-Tools like *Claude Code* or *ChatGPT Codex* can edit and commit to a local git repo,
-but they aren't necessarily configured to submit public issues or code changes.
+Artifacts are the web-facing collaboration objects around a repository:
 
-### Drive-by PRs
+- pull requests
+- issues
+- comments on either
 
-There is a concern for undirected, drive-by LLM spam on open source repos.
+Rincon is meant for a repository owner or maintainer who wants controlled,
+scheduled, agentic activity. It is not intended for undirected drive-by spam.
 
-Rincon is not for this purpose.
-Rincon is a tool designed for a repo owner to manage the rate and direction
-of agentic artifacts.
+## Deployment Model
 
-## Basic Concept
+Default deployment target for this project is:
 
-* Schedule: A configurable systemd timer defaults to daily
-* Activity: Agent LLM wakes up with no context, other than repo-specific instructions for agentic activity.
-* Control: Rincon Agent may have `N` PRs in flight, say `N=1`
-* Rule: If there is an open Rincon  PR, it reads the PR, scans the repo, and adds a clarifying comment.
-* Rule: If allowed to make a new PR, it looks for a roadmap or any planning docs, picks a concern, submits a PR.
-* Control: The repo owner closes the artifacts, either dismissed or accepted
+- user-level `systemd` units (`systemctl --user`)
+- config and credentials under `XDG_CONFIG_HOME` (fallback `$HOME/.config`)
+
+Example credential path:
+
+- `${XDG_CONFIG_HOME:-$HOME/.config}/rincon/github-app.pem`
+
+This is the default documentation posture. The implementation should remain
+adaptable to other environments (container schedulers, other secret stores),
+but user-level + XDG is the baseline.
+
+## Current Direction
+
+The repository now follows `envfile`-style conventions when in doubt:
+
+- `bin/rincon` is a POSIX `sh` dispatcher
+- adapters live behind explicit `forge` and `cli` routing
+- configuration is env-first, with `key=value` argv for routing
+- `just` is workflow glue
+- `.mise.toml` provides a convenient development toolchain
+
+The current defaults are:
+
+- `forge=github` -> `host=github.com`, `cli=gh`
+- `forge=gitlab` -> `host=gitlab.com`, `cli=glab`
+- `forge=codeberg` -> `host=codeberg.org`, `cli=tea`
+- `forge=gitea` -> `cli=tea`, with `host=` required
+- `forge=forgejo` -> `cli=tea`, with `host=` required
+
+For GitHub, app installation is account-level first. The account may be a
+personal account or an organization, and repository access is then selected
+within that installation scope.
+
+The first concrete adapter is `github + gh`, supporting:
+
+- `artifact=pull_request action=list_open`
+- `artifact=pull_request action=create`
+- `artifact=pull_request action=comment`
+- `artifact=issue action=list_open`
+- `artifact=issue action=create`
+- `artifact=issue action=comment`
+- `action=status`
+- `action=status_tools` (legacy alias of `status`)
+- `action=status_auth`
+- `action=status_git`
+- `action=status_repo`
+- `action=status_label`
+- `action=kitchen_sink`
+
+Rincon self-tags its artifacts with two concepts:
+
+- `label`: a public forge-native tag, defaulting to `rincon`
+- `marker`: a hidden embedded fallback tag in the body
+
+See [docs/TERMINOLOGY.md](docs/TERMINOLOGY.md).
+
+## Quick Start
+
+If you use `mise`, install tools with:
+
+```sh
+mise install
+```
+
+`tea` is currently installed via Go (with `go` provided by `.mise.toml`):
+
+```sh
+GOBIN="${HOME}/.local/bin" go install code.gitea.io/tea@latest
+```
+
+Then verify the current adapter:
+
+```sh
+just doctor
+just verify
+bin/rincon action=verify forge=github cli=gh artifact=pull_request
+```
+
+`just doctor` (or `bin/rincon action=doctor`) is the fresh-clone local check.
+It reports user-level systemd status, XDG config paths, key-file expectations,
+tool availability, and adapter presence without requiring GitHub auth.
+
+If you intend to run Rincon on a user-level timer after logout, enable user
+lingering once:
+
+```sh
+sudo loginctl enable-linger "$USER"
+```
+
+Then use `systemctl --user` for service/timer management.
+
+Useful diagnostics:
+
+```sh
+bin/rincon action=status
+bin/rincon action=status_auth forge=github artifact=issue repo=OWNER/REPO
+bin/rincon action=status_repo forge=github artifact=issue repo=OWNER/REPO
+bin/rincon action=kitchen_sink forge=github artifact=issue repo=OWNER/REPO
+```
+
+Install/bootstrap helpers:
+
+```sh
+bin/rincon action=github_app
+bin/rincon action=ensure_github_app
+bin/rincon action=mint_token repo=OWNER/REPO
+```
+
+The diagnostics are split on purpose:
+
+- `status`: local CLI availability and versions (`gh`, `glab`, `tea`, and core tools)
+- `status_auth`: host-specific CLI auth state
+- `status_git`: local git worktree and origin information
+- `status_repo`: remote repository access via the selected CLI
+- `status_label`: configured label lookup on the target repo
+- `kitchen_sink`: all obvious checks aggregated into one JSON document
+
+Example dry runs:
+
+```sh
+bin/rincon action=create forge=github artifact=issue dry_run=1 \
+  repo=OWNER/REPO title='Rincon test issue' body='Generated by Rincon'
+
+bin/rincon action=create forge=github artifact=pull_request dry_run=1 \
+  repo=OWNER/REPO base_branch=main head_branch=rincon/test \
+  title='Rincon test PR' body='Generated by Rincon'
+
+bin/rincon action=create forge=github host=github.example.com cli=gh artifact=issue dry_run=1 \
+  repo=OWNER/REPO title='Enterprise issue' body='Generated by Rincon'
+```
+
+## Next Steps
+
+- add a repository-local config file format
+- add fixture-driven tests around adapter behavior
+- teach the GitHub adapter to detect and manage existing Rincon artifacts
+- keep systemd as a thin wrapper once manual runs are stable

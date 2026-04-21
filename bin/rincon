@@ -1,0 +1,326 @@
+#!/bin/sh
+# rincon — general entry point (POSIX sh)
+
+set -eu
+
+script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
+home_dir=${HOME:-}
+xdg_config_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
+default_env_file=${xdg_config_home}/rincon/github-app.env
+env_file=${RINCON_ENV_FILE:-$default_env_file}
+
+load_env_file() {
+  case ${RINCON_ENV_FILE:-} in
+    '')
+      [ -f "$env_file" ] || return 0
+      ;;
+    *)
+      [ -f "$env_file" ] || fatal_error FATAL_ERROR_NOT_FOUND "env_file=$env_file"
+      ;;
+  esac
+  # github-app.env is declared as envfile format=shell
+  # shellcheck disable=SC1090
+  . "$env_file"
+}
+
+forge=${RINCON_FORGE:-}
+host=${RINCON_HOST:-}
+cli=${RINCON_CLI:-}
+artifact=${RINCON_ARTIFACT:-pull_request}
+action=${RINCON_ACTION:-verify}
+repo=${RINCON_REPO:-}
+title=${RINCON_TITLE:-}
+body=${RINCON_BODY:-}
+comment_body=${RINCON_COMMENT_BODY:-}
+base_branch=${RINCON_BASE_BRANCH:-main}
+head_branch=${RINCON_HEAD_BRANCH:-}
+state=${RINCON_STATE:-open}
+limit=${RINCON_LIMIT:-20}
+number=${RINCON_NUMBER:-}
+dry_run=${RINCON_DRY_RUN:-0}
+label=${RINCON_LABEL:-rincon}
+marker=${RINCON_MARKER:-}
+
+fatal_error() {
+  code=$1
+  shift
+  printf '%s: %s: %s\n' "$0" "$code" "$*" >&2
+  exit 1
+}
+
+cmd_path() {
+  command -v "$1" 2>/dev/null || true
+}
+
+print_actions_help() {
+  printf '%s\n' \
+    "actions:" \
+    "- no forge required: doctor, status, status_tools" \
+    "- forge/cli required: github_app, ensure_github_app, mint_token, verify, status_auth, status_repo, status_label, status_git, kitchen_sink, list_open, create, comment" \
+    "examples:" \
+    "- bin/rincon action=status" \
+    "- bin/rincon action=verify host=github.com" >&2
+}
+
+tool_version_arg() {
+  case $1 in
+    go|openssl) printf '%s\n' version ;;
+    *) printf '%s\n' --version ;;
+  esac
+}
+
+print_status_tools() {
+  tools="gh glab tea jq git just go openssl curl"
+  jq_bin=$(cmd_path jq)
+
+  if [ -z "$jq_bin" ]; then
+    printf '%s\n' "tool  found  path"
+    printf '%s\n' "----  -----  ----"
+    for t in $tools; do
+      p=$(cmd_path "$t")
+      if [ -n "$p" ]; then
+        printf '%s  yes  %s\n' "$t" "$p"
+      else
+        printf '%s  no   -\n' "$t"
+      fi
+    done
+    return 0
+  fi
+
+  json='{}'
+  for t in $tools; do
+    p=$(cmd_path "$t")
+    if [ -n "$p" ]; then
+      arg=$(tool_version_arg "$t")
+      err_file=$(mktemp)
+      if out=$("$t" "$arg" 2>"$err_file"); then
+        rc=0
+      else
+        rc=$?
+        out=
+      fi
+      err=$(cat "$err_file" 2>/dev/null || true)
+      rm -f "$err_file"
+      first=$(printf '%s\n' "$out" | head -n1)
+      json=$(
+        printf '%s\n' "$json" | "$jq_bin" \
+          --arg tool "$t" \
+          --arg path "$p" \
+          --arg version "$first" \
+          --arg stderr "$err" \
+          --argjson status "$rc" \
+          '. + {($tool): {found:true, path:$path, status:$status, version:$version, stderr:$stderr}}'
+      )
+    else
+      json=$(
+        printf '%s\n' "$json" | "$jq_bin" \
+          --arg tool "$t" \
+          '. + {($tool): {found:false, path:"", status:127, version:"", stderr:"not found"}}'
+      )
+    fi
+  done
+  printf '%s\n' "$json"
+}
+
+is_word() {
+  case $1 in
+    [A-Za-z_]*)
+      rest=${1#?}
+      case $rest in
+        *[!A-Za-z0-9_-]*) return 1 ;;
+      esac
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+print_doctor() {
+  user_name=${USER:-$(id -un 2>/dev/null || printf 'unknown')}
+  xdg_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
+  rincon_config_dir=${xdg_home}/rincon
+  pem_path=${RINCON_GH_APP_PEM_FILE:-${rincon_config_dir}/github-app.pem}
+  env_path=${RINCON_ENV_FILE:-${rincon_config_dir}/github-app.env}
+  unit_dir=${xdg_home}/systemd/user
+  adapter_path="$script_dir/rincon.$forge.$cli.sh"
+
+  printf '%s\n' "Rincon Doctor"
+  printf '%s\n' ""
+  printf 'user: %s\n' "$user_name"
+  printf 'repo_root: %s\n' "$(CDPATH= cd "$script_dir/.." && pwd)"
+  printf 'script_dir: %s\n' "$script_dir"
+  printf 'forge: %s\n' "$forge"
+  printf 'host: %s\n' "$host"
+  printf 'cli: %s\n' "$cli"
+  printf '%s\n' ""
+
+  printf '%s\n' "[paths]"
+  printf 'xdg_config_home: %s\n' "$xdg_home"
+  printf 'rincon_config_dir: %s\n' "$rincon_config_dir"
+  printf 'gh_app_pem_file: %s\n' "$pem_path"
+  printf 'rincon_env_file: %s\n' "$env_path"
+  printf 'user_unit_dir: %s\n' "$unit_dir"
+  [ -d "$rincon_config_dir" ] && printf 'rincon_config_dir_exists: yes\n' || printf 'rincon_config_dir_exists: no\n'
+  [ -w "$rincon_config_dir" ] && printf 'rincon_config_dir_writable: yes\n' || printf 'rincon_config_dir_writable: no\n'
+  [ -r "$pem_path" ] && printf 'gh_app_pem_readable: yes\n' || printf 'gh_app_pem_readable: no\n'
+  [ -f "$pem_path" ] && printf 'gh_app_pem_exists: yes\n' || printf 'gh_app_pem_exists: no\n'
+  [ -r "$env_path" ] && printf 'rincon_env_readable: yes\n' || printf 'rincon_env_readable: no\n'
+  [ -f "$env_path" ] && printf 'rincon_env_exists: yes\n' || printf 'rincon_env_exists: no\n'
+  [ -n "${GH_TOKEN:-}" ] && printf 'gh_token_present: yes\n' || printf 'gh_token_present: no\n'
+  [ -d "$unit_dir" ] && printf 'user_unit_dir_exists: yes\n' || printf 'user_unit_dir_exists: no\n'
+  printf '%s\n' ""
+
+  printf '%s\n' "[tools]"
+  for t in gh jq just openssl curl systemctl loginctl; do
+    p=$(cmd_path "$t")
+    if [ -n "$p" ]; then
+      printf '%s: %s\n' "$t" "$p"
+    else
+      printf '%s: missing\n' "$t"
+    fi
+  done
+  printf '%s\n' ""
+
+  printf '%s\n' "[systemd-user]"
+  systemctl_p=$(cmd_path systemctl)
+  if [ -n "$systemctl_p" ]; then
+    systemd_state=$(systemctl --user is-system-running 2>/dev/null || true)
+    if [ -n "$systemd_state" ]; then
+      printf 'user_manager_state: %s\n' "$systemd_state"
+    else
+      printf 'user_manager_state: unavailable\n'
+    fi
+  else
+    printf 'user_manager_state: systemctl-missing\n'
+  fi
+  loginctl_p=$(cmd_path loginctl)
+  if [ -n "$loginctl_p" ]; then
+    linger=$(loginctl show-user "$user_name" -p Linger --value 2>/dev/null || true)
+    if [ -n "$linger" ]; then
+      printf 'linger_enabled: %s\n' "$linger"
+    else
+      printf 'linger_enabled: unknown\n'
+    fi
+  else
+    printf 'linger_enabled: loginctl-missing\n'
+  fi
+  printf '%s\n' ""
+
+  printf '%s\n' "[adapter]"
+  printf 'expected_adapter: %s\n' "$adapter_path"
+  [ -x "$adapter_path" ] && printf 'adapter_available: yes\n' || printf 'adapter_available: no\n'
+}
+
+resolve_defaults() {
+  host_tool="$script_dir/host"
+  if [ -n "$host" ] && [ -x "$host_tool" ]; then
+    [ -n "$forge" ] || forge=$("$host_tool" "$host" forge 2>/dev/null || true)
+    [ -n "$cli" ] || cli=$("$host_tool" "$host" cli 2>/dev/null || true)
+  fi
+  if [ -z "$forge" ]; then
+    print_actions_help
+    fatal_error FATAL_ERROR_MISSING "forge (set forge=... or provide known host=...)"
+  fi
+  if [ -z "$cli" ]; then
+    print_actions_help
+    fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide known host=...)"
+  fi
+  if [ -n "$host" ] && [ -x "$host_tool" ]; then
+    mapped_forge=$("$host_tool" "$host" forge 2>/dev/null || true)
+    if [ -n "$mapped_forge" ] && [ "$mapped_forge" != "$forge" ]; then
+      fatal_error FATAL_ERROR_BAD_ARG "host=$host maps to forge=$mapped_forge, got forge=$forge"
+    fi
+  fi
+}
+
+load_env_file
+[ -n "${GH_TOKEN:-}" ] && export GH_TOKEN
+[ -n "${GITHUB_TOKEN:-}" ] && export GITHUB_TOKEN
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    forge=*) forge=${1#forge=} ;;
+    host=*) host=${1#host=} ;;
+    cli=*) cli=${1#cli=} ;;
+    artifact=*) artifact=${1#artifact=} ;;
+    action=*) action=${1#action=} ;;
+    repo=*) repo=${1#repo=} ;;
+    title=*) title=${1#title=} ;;
+    body=*) body=${1#body=} ;;
+    comment_body=*) comment_body=${1#comment_body=} ;;
+    base_branch=*) base_branch=${1#base_branch=} ;;
+    head_branch=*) head_branch=${1#head_branch=} ;;
+    state=*) state=${1#state=} ;;
+    limit=*) limit=${1#limit=} ;;
+    number=*) number=${1#number=} ;;
+    dry_run=*) dry_run=${1#dry_run=} ;;
+    label=*) label=${1#label=} ;;
+    marker=*) marker=${1#marker=} ;;
+    [A-Za-z_][A-Za-z0-9_]*=*)
+      fatal_error FATAL_ERROR_BAD_ARG "setting=$1"
+      ;;
+    *)
+      break
+      ;;
+  esac
+  shift
+done
+
+is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
+
+case $action in
+  doctor|github_app|ensure_github_app|mint_token|verify|status|status_tools|status_auth|status_repo|status_label|status_git|kitchen_sink|list_open|create|comment) ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
+esac
+
+case $action in
+  doctor)
+    print_doctor
+    exit 0
+    ;;
+  status)
+    print_status_tools
+    exit 0
+    ;;
+  status_tools)
+    print_status_tools
+    exit 0
+    ;;
+esac
+
+resolve_defaults
+is_word "$forge" || fatal_error FATAL_ERROR_BAD_ARG "forge=$forge"
+[ -n "$host" ] || case $forge in gitea|forgejo) fatal_error FATAL_ERROR_MISSING "host for forge=$forge" ;; esac
+[ -n "$host" ] && is_word "${host%%.*}" >/dev/null 2>&1 || true
+is_word "$cli" || fatal_error FATAL_ERROR_BAD_ARG "cli=$cli"
+is_word "$artifact" || fatal_error FATAL_ERROR_BAD_ARG "artifact=$artifact"
+case $limit in ''|*[!0-9]*) fatal_error FATAL_ERROR_BAD_ARG "limit=$limit" ;; esac
+case $dry_run in 0|1) ;; *) fatal_error FATAL_ERROR_BAD_ARG "dry_run=$dry_run" ;; esac
+
+case $artifact in
+  pull_request|issue) ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$artifact" ;;
+esac
+
+adapter="$script_dir/rincon.$forge.$cli.sh"
+[ -x "$adapter" ] || fatal_error FATAL_ERROR_UNAVAILABLE "adapter=$forge/$cli"
+
+export RINCON_FORGE=$forge
+export RINCON_HOST=$host
+export RINCON_CLI=$cli
+export RINCON_ARTIFACT=$artifact
+export RINCON_ACTION=$action
+export RINCON_REPO=$repo
+export RINCON_TITLE=$title
+export RINCON_BODY=$body
+export RINCON_COMMENT_BODY=$comment_body
+export RINCON_BASE_BRANCH=$base_branch
+export RINCON_HEAD_BRANCH=$head_branch
+export RINCON_STATE=$state
+export RINCON_LIMIT=$limit
+export RINCON_NUMBER=$number
+export RINCON_DRY_RUN=$dry_run
+export RINCON_LABEL=$label
+export RINCON_MARKER=$marker
+
+exec "$adapter" "$@"
