@@ -17,54 +17,55 @@ if [ $# -lt 1 ] || [ $# -gt 2 ]; then
   exit 1
 fi
 
-if [ "$1" = "list" ]; then
-  awk -F= '
-    /^[[:space:]]*$/ { next }
-    {
-      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
-      key = m[1]
-      field = m[2]
-      value = substr($0, index($0, "=") + 1)
-      if (field == "hostname") hosts[key] = value
-      if (field == "cli") clis[key] = value
-    }
-    END {
-      for (key in hosts) {
-        cli = clis[key]
-        if (cli == "") cli = "-"
-        printf "%s: %s (%s)\n", key, hosts[key], cli
+case "$1" in
+  list)
+    awk -F= '
+      /^[[:space:]]*$/ { next }
+      {
+        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+        key = m[1]
+        field = m[2]
+        value = substr($0, index($0, "=") + 1)
+        if (field == "hostname") hosts[key] = value
+        if (field == "cli") clis[key] = value
       }
-    }
-  ' "$FORGES_CONFIG" | sort
-  exit 0
-fi
-
-if [ "$1" = "table" ]; then
-  printf '%-14s  %-24s  %-8s  %s\n' key hostname cli name
-  printf '%-14s  %-24s  %-8s  %s\n' --- -------- --- ----
-  awk -F= '
-    /^[[:space:]]*$/ { next }
-    {
-      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
-      k = m[1]
-      f = m[2]
-      v = substr($0, index($0, "=") + 1)
-      keys[k] = 1
-      if (f == "hostname") host[k] = v
-      if (f == "cli") cli[k] = v
-      if (f == "name") name[k] = v
-    }
-    END {
-      for (k in keys) {
-        printf "%s\t%s\t%s\t%s\n", k, host[k], cli[k], name[k]
+      END {
+        for (key in hosts) {
+          cli = clis[key]
+          if (cli == "") cli = "-"
+          printf "%s: %s (%s)\n", key, hosts[key], cli
+        }
       }
-    }
-  ' "$FORGES_CONFIG" | sort | while IFS="$(printf '\t')" read -r key hostname cli name; do
-    printf '%-14s  %-24s  %-8s  %s\n' \
-      "$key" "${hostname:--}" "${cli:--}" "${name:--}"
-  done
-  exit 0
-fi
+    ' "$FORGES_CONFIG" | sort
+    exit 0
+    ;;
+  table)
+    printf '%-14s  %-24s  %-8s  %s\n' key hostname cli name
+    printf '%-14s  %-24s  %-8s  %s\n' --- -------- --- ----
+    awk -F= '
+      /^[[:space:]]*$/ { next }
+      {
+        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+        k = m[1]
+        f = m[2]
+        v = substr($0, index($0, "=") + 1)
+        keys[k] = 1
+        if (f == "hostname") host[k] = v
+        if (f == "cli") cli[k] = v
+        if (f == "name") name[k] = v
+      }
+      END {
+        for (k in keys) {
+          printf "%s\t%s\t%s\t%s\n", k, host[k], cli[k], name[k]
+        }
+      }
+    ' "$FORGES_CONFIG" | sort | while IFS="$(printf '\t')" read -r key hostname cli name; do
+      printf '%-14s  %-24s  %-8s  %s\n' \
+        "$key" "${hostname:--}" "${cli:--}" "${name:--}"
+    done
+    exit 0
+    ;;
+esac
 
 selector="$1"
 field="${2:-}"
