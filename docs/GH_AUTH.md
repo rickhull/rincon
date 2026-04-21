@@ -288,9 +288,9 @@ Useful recipes:
 - `just gh-app-token ruby/ruby`
   - print a fresh token only
 - `just gh-kitchen-sink ruby/ruby`
-  - mint token and run `action=kitchen_sink`
+  - mint token and run `kitchen_sink`
 - `just gh-list-open ruby/ruby`
-  - mint token and run `action=list_open`
+  - mint token and run `list_open`
 
 These recipes should call scripts, not inline the full JWT logic in Justfile.
 
@@ -341,7 +341,7 @@ Runtime shape:
 ```sh
 GH_TOKEN="$(scripts/gh_app_token.sh repo=ruby/ruby)"
 export GH_TOKEN
-bin/rincon action=list_open forge=github artifact=issue repo=ruby/ruby
+bin/rincon list_open forge=github artifact=issue repo=ruby/ruby
 ```
 
 User-level `systemd` shape:
@@ -350,7 +350,7 @@ User-level `systemd` shape:
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/rincon/env
-ExecStart=%h/git/rincon/bin/rincon action=kitchen_sink forge=github artifact=issue repo=OWNER/REPO
+ExecStart=%h/git/rincon/bin/rincon kitchen_sink forge=github artifact=issue repo=OWNER/REPO
 ```
 
 The project defaults to user-level units and XDG locations, but the same flow

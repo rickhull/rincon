@@ -160,7 +160,7 @@ github_app() {
     "- github-app.env -> ${appenv_file}" \
     "-   format: envfile format=shell" \
     "-   keys: RINCON_GH_APP_ID, RINCON_GH_INSTALLATION_ID (optional), RINCON_GH_APP_PEM_FILE" \
-    "- Run: bin/rincon action=ensure_github_app" \
+    "- Run: bin/rincon ensure_github_app" \
     "" \
     "Notes" \
     "- App registration gives App ID." \
@@ -200,7 +200,7 @@ ensure_github_app() {
     printf "\nERROR: required install files are missing.\n"
     printf "Expected files:\n- %s\n- %s\n" "$pem" "$appenv"
     printf "Expected metadata format: envfile format=shell (%s)\n" "$appenv"
-    printf "Create both files, then rerun: bin/rincon action=ensure_github_app\n"
+    printf "Create both files, then rerun: bin/rincon ensure_github_app\n"
     exit 1
   fi
 

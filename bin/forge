@@ -1,0 +1,120 @@
+#!/bin/sh
+# Query forge metadata from forges.config.
+# Usage:
+#   bin/forge list
+#   bin/forge status
+#   bin/forge <key-or-hostname> [field]
+
+set -e
+
+SCRIPT_DIR=${0%/*}
+[ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR=.
+FORGES_CONFIG="${FORGES_CONFIG:-$SCRIPT_DIR/../forges.config}"
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  printf 'usage: bin/forge list\n       bin/forge status\n       bin/forge <key-or-hostname> [field]\n' >&2
+  exit 1
+fi
+
+if [ "$1" = "list" ]; then
+  awk -F= '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      key = m[1]
+      seen[key] = 1
+    }
+    END { for (key in seen) print key }
+  ' "$FORGES_CONFIG" | sort
+  exit 0
+fi
+
+if [ "$1" = "status" ]; then
+  printf '%-14s  %-24s  %-8s  %s\n' key hostname cli name
+  printf '%-14s  %-24s  %-8s  %s\n' --- -------- --- ----
+  "$0" list | while read -r key; do
+    hostname=$("$0" "$key" hostname 2>/dev/null || true)
+    cli=$("$0" "$key" cli 2>/dev/null || true)
+    name=$("$0" "$key" name 2>/dev/null || true)
+    printf '%-14s  %-24s  %-8s  %s\n' \
+      "$key" "${hostname:--}" "${cli:--}" "${name:--}"
+  done
+  exit 0
+fi
+
+selector="$1"
+field="${2:-}"
+
+key=$(
+  awk -F= -v sel="$selector" '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      k = m[1]
+      f = m[2]
+      v = substr($0, index($0, "=") + 1)
+      if (k == sel) key_match[k] = 1
+      if (f == "hostname" && v == sel) host_match[k] = 1
+    }
+    END {
+      for (k in key_match) { print k; exit }
+      for (k in host_match) { print k; exit }
+    }
+  ' "$FORGES_CONFIG"
+)
+
+[ -n "$key" ] || {
+  printf 'bin/forge: unknown forge or hostname: %s\n' "$selector" >&2
+  exit 1
+}
+
+eval "$(awk -F= -v key="$key" '
+  /^[[:space:]]*$/ { next }
+  {
+    if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+    k = m[1]
+    f = m[2]
+    if (k != key) next
+    v = substr($0, index($0, "=") + 1)
+    gsub(/'\''/, "'\''\\'\'''\''", v)
+    printf "entry_%s='\''%s'\''\n", f, v
+  }
+' "$FORGES_CONFIG")"
+
+case "$field" in
+  "")
+    awk -F= -v key="$key" '
+      /^[[:space:]]*$/ { next }
+      {
+        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+        if (m[1] != key) next
+        printf "%s=%s\n", m[2], substr($0, index($0, "=") + 1)
+      }
+    ' "$FORGES_CONFIG"
+    printf 'key=%s\n' "$key"
+    printf 'slug=%s\n' "$key"
+    printf 'shortname=%s\n' "$key"
+    cli_val=$(eval "printf '%s' \"\${entry_cli:-}\"")
+    [ -n "$cli_val" ] && printf 'cli=%s\n' "$cli_val"
+    ;;
+  key|slug|shortname)
+    printf '%s\n' "$key"
+    ;;
+  cli)
+    cli_val=$(eval "printf '%s' \"\${entry_cli:-}\"")
+    [ -n "$cli_val" ] || {
+      printf 'bin/forge: no field cli for key: %s\n' "$key" >&2
+      exit 1
+    }
+    printf '%s\n' "$cli_val"
+    ;;
+  *)
+    var="entry_${field}"
+    val="$(eval "printf '%s' \"\${${var}:-}\"")"
+    if [ -z "$val" ]; then
+      printf 'bin/forge: no field %s for key: %s\n' "$field" "$key" >&2
+      exit 1
+    fi
+    printf '%s\n' "$val"
+    ;;
+esac

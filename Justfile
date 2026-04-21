@@ -20,12 +20,12 @@ _ensure_tea:
 test:
   just verify
 
-doctor:
-  @rincon action=doctor
+diagnostics:
+  @rincon diagnostics
 
 verify:
-  rincon action=verify forge=github cli=gh artifact=pull_request
-  rincon action=verify forge=github cli=gh artifact=issue
+  rincon verify forge=github cli=gh artifact=pull_request
+  rincon verify forge=github cli=gh artifact=issue
 
 install-tea:
   GOBIN='{{user_bin_dir}}' go install code.gitea.io/tea@latest
@@ -33,28 +33,25 @@ install-tea:
   @printf '%s\n' '{{tea_path}}'
 
 status:
-  rincon action=status
-
-status-tools:
-  rincon action=status
+  rincon status
 
 status-auth:
-  rincon action=status_auth forge=github cli=gh artifact=issue
+  rincon status_auth forge=github cli=gh artifact=issue
 
 kitchen-sink repo="OWNER/REPO":
-  rincon action=kitchen_sink forge=github cli=gh artifact=issue repo='{{repo}}'
+  rincon kitchen_sink forge=github cli=gh artifact=issue repo='{{repo}}'
 
 dry-run-pr repo title body base_branch="main" head_branch="rincon/test":
-  rincon action=create forge=github cli=gh artifact=pull_request dry_run=1 repo='{{repo}}' base_branch='{{base_branch}}' head_branch='{{head_branch}}' title='{{title}}' body='{{body}}'
+  rincon create forge=github cli=gh artifact=pull_request dry_run=1 repo='{{repo}}' base_branch='{{base_branch}}' head_branch='{{head_branch}}' title='{{title}}' body='{{body}}'
 
 dry-run-issue repo title body:
-  rincon action=create forge=github cli=gh artifact=issue dry_run=1 repo='{{repo}}' title='{{title}}' body='{{body}}'
+  rincon create forge=github cli=gh artifact=issue dry_run=1 repo='{{repo}}' title='{{title}}' body='{{body}}'
 
 list-open-prs *args:
-  rincon action=list_open forge=github cli=gh artifact=pull_request {{args}}
+  rincon list_open forge=github cli=gh artifact=pull_request {{args}}
 
 list-open-issues *args:
-  rincon action=list_open forge=github cli=gh artifact=issue {{args}}
+  rincon list_open forge=github cli=gh artifact=issue {{args}}
 
 [private]
 default:

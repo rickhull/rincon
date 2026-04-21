@@ -27,7 +27,7 @@ forge=${RINCON_FORGE:-}
 host=${RINCON_HOST:-}
 cli=${RINCON_CLI:-}
 artifact=${RINCON_ARTIFACT:-pull_request}
-action=${RINCON_ACTION:-verify}
+subcommand=
 repo=${RINCON_REPO:-}
 title=${RINCON_TITLE:-}
 body=${RINCON_BODY:-}
@@ -48,18 +48,23 @@ fatal_error() {
   exit 1
 }
 
-cmd_path() {
-  command -v "$1" 2>/dev/null || true
+print_usage() {
+  cat <<EOF
+usage: bin/rincon <subcommand> [key=value ...]
+
+quick start:
+  bin/rincon diagnostics
+  bin/rincon status
+  bin/rincon verify host=github.com
+
+subcommands:
+  no adapter required: diagnostics, status
+  adapter required: github_app, ensure_github_app, mint_token, verify, status_auth, status_repo, status_label, status_git, kitchen_sink, list_open, create, comment
+EOF
 }
 
-print_actions_help() {
-  printf '%s\n' \
-    "actions:" \
-    "- no forge required: doctor, status, status_tools" \
-    "- forge/cli required: github_app, ensure_github_app, mint_token, verify, status_auth, status_repo, status_label, status_git, kitchen_sink, list_open, create, comment" \
-    "examples:" \
-    "- bin/rincon action=status" \
-    "- bin/rincon action=verify host=github.com" >&2
+cmd_path() {
+  command -v "$1" 2>/dev/null || true
 }
 
 tool_version_arg() {
@@ -69,7 +74,7 @@ tool_version_arg() {
   esac
 }
 
-print_status_tools() {
+print_status() {
   tools="gh glab tea jq git just go openssl curl"
   jq_bin=$(cmd_path jq)
 
@@ -135,7 +140,7 @@ is_word() {
   return 1
 }
 
-print_doctor() {
+print_diagnostics() {
   user_name=${USER:-$(id -un 2>/dev/null || printf 'unknown')}
   xdg_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
   rincon_config_dir=${xdg_home}/rincon
@@ -144,7 +149,7 @@ print_doctor() {
   unit_dir=${xdg_home}/systemd/user
   adapter_path="$script_dir/rincon.$forge.$cli.sh"
 
-  printf '%s\n' "Rincon Doctor"
+  printf '%s\n' "Rincon Diagnostics"
   printf '%s\n' ""
   printf 'user: %s\n' "$user_name"
   printf 'repo_root: %s\n' "$(CDPATH= cd "$script_dir/.." && pwd)"
@@ -212,23 +217,25 @@ print_doctor() {
 }
 
 resolve_defaults() {
-  host_tool="$script_dir/host"
-  if [ -n "$host" ] && [ -x "$host_tool" ]; then
-    [ -n "$forge" ] || forge=$("$host_tool" "$host" forge 2>/dev/null || true)
-    [ -n "$cli" ] || cli=$("$host_tool" "$host" cli 2>/dev/null || true)
+  forge_for_cli() {
+    case $1 in
+      gh) printf '%s\n' github ;;
+      glab) printf '%s\n' gitlab ;;
+      tea) printf '%s\n' forgejo ;;
+      *) return 1 ;;
+    esac
+  }
+  forge_tool="$script_dir/forge"
+  if [ -n "$host" ] && [ -x "$forge_tool" ]; then
+    [ -n "$cli" ] || cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
   fi
-  if [ -z "$forge" ]; then
-    print_actions_help
-    fatal_error FATAL_ERROR_MISSING "forge (set forge=... or provide known host=...)"
-  fi
-  if [ -z "$cli" ]; then
-    print_actions_help
-    fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide known host=...)"
-  fi
-  if [ -n "$host" ] && [ -x "$host_tool" ]; then
-    mapped_forge=$("$host_tool" "$host" forge 2>/dev/null || true)
-    if [ -n "$mapped_forge" ] && [ "$mapped_forge" != "$forge" ]; then
-      fatal_error FATAL_ERROR_BAD_ARG "host=$host maps to forge=$mapped_forge, got forge=$forge"
+  [ -n "$cli" ] || fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide known host=...)"
+  [ -n "$forge" ] || forge=$(forge_for_cli "$cli" 2>/dev/null || true)
+  [ -n "$forge" ] || fatal_error FATAL_ERROR_MISSING "forge (set forge=... or provide supported cli=...)"
+  if [ -n "$host" ] && [ -x "$forge_tool" ]; then
+    mapped_cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
+    if [ -n "$mapped_cli" ] && [ "$mapped_cli" != "$cli" ]; then
+      fatal_error FATAL_ERROR_BAD_ARG "host=$host maps to cli=$mapped_cli, got cli=$cli"
     fi
   fi
 }
@@ -237,13 +244,20 @@ load_env_file
 [ -n "${GH_TOKEN:-}" ] && export GH_TOKEN
 [ -n "${GITHUB_TOKEN:-}" ] && export GITHUB_TOKEN
 
+[ $# -gt 0 ] || {
+  print_usage
+  exit 0
+}
+
+subcommand=$1
+shift
+
 while [ $# -gt 0 ]; do
   case $1 in
     forge=*) forge=${1#forge=} ;;
     host=*) host=${1#host=} ;;
     cli=*) cli=${1#cli=} ;;
     artifact=*) artifact=${1#artifact=} ;;
-    action=*) action=${1#action=} ;;
     repo=*) repo=${1#repo=} ;;
     title=*) title=${1#title=} ;;
     body=*) body=${1#body=} ;;
@@ -266,30 +280,32 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
+is_word "$subcommand" || fatal_error FATAL_ERROR_BAD_ARG "subcommand=$subcommand"
 
-case $action in
-  doctor|github_app|ensure_github_app|mint_token|verify|status|status_tools|status_auth|status_repo|status_label|status_git|kitchen_sink|list_open|create|comment) ;;
-  *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
+case $subcommand in
+  diagnostics|github_app|ensure_github_app|mint_token|verify|status|status_auth|status_repo|status_label|status_git|kitchen_sink|list_open|create|comment) ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "subcommand=$subcommand" ;;
 esac
 
-case $action in
-  doctor)
-    print_doctor
+case $subcommand in
+  diagnostics)
+    print_diagnostics
     exit 0
     ;;
   status)
-    print_status_tools
+    print_status
     exit 0
     ;;
-  status_tools)
-    print_status_tools
-    exit 0
+esac
+
+case $subcommand in
+  github_app|ensure_github_app|mint_token)
+    [ -n "$host" ] || host=github.com
     ;;
 esac
 
 resolve_defaults
-is_word "$forge" || fatal_error FATAL_ERROR_BAD_ARG "forge=$forge"
+[ -n "$forge" ] && is_word "$forge" || true
 [ -n "$host" ] || case $forge in gitea|forgejo) fatal_error FATAL_ERROR_MISSING "host for forge=$forge" ;; esac
 [ -n "$host" ] && is_word "${host%%.*}" >/dev/null 2>&1 || true
 is_word "$cli" || fatal_error FATAL_ERROR_BAD_ARG "cli=$cli"
@@ -309,7 +325,7 @@ export RINCON_FORGE=$forge
 export RINCON_HOST=$host
 export RINCON_CLI=$cli
 export RINCON_ARTIFACT=$artifact
-export RINCON_ACTION=$action
+export RINCON_ACTION=$subcommand
 export RINCON_REPO=$repo
 export RINCON_TITLE=$title
 export RINCON_BODY=$body

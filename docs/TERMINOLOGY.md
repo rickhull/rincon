@@ -89,7 +89,6 @@ auth, and target-repository state.
 Examples:
 
 - `status`
-- `status_tools`
 - `status_auth`
 - `status_git`
 - `status_repo`
