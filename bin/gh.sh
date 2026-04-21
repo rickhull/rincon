@@ -201,9 +201,8 @@ accum() {
 }
 
 config_val() {
-  if [ -f "$appenv_file" ]; then
-    grep "^${1}=" "$appenv_file" 2>/dev/null | head -1 | cut -d= -f2-
-  fi
+  [ -f "$appenv_file" ] || return 0
+  awk -F= -v k="$1" '$1==k { sub(/^[^=]*=/, ""); print; exit }' "$appenv_file"
 }
 
 setup_wizard() {
@@ -219,8 +218,11 @@ setup_wizard() {
   repo_root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
   example_cfg="${repo_root}/example.config"
   if [ -f "$example_cfg" ]; then
-    [ -n "$_default_app_name" ] || _default_app_name=$(grep "^RINCON_GH_APP_NAME=" "$example_cfg" | cut -d= -f2-)
-    [ -n "$_default_app_homepage" ] || _default_app_homepage=$(grep "^RINCON_GH_APP_HOMEPAGE=" "$example_cfg" | cut -d= -f2-)
+    read_example() {
+      awk -F= -v k="$1" '$1==k { sub(/^[^=]*=/, ""); print; exit }' "$example_cfg"
+    }
+    [ -n "$_default_app_name" ] || _default_app_name=$(read_example RINCON_GH_APP_NAME)
+    [ -n "$_default_app_homepage" ] || _default_app_homepage=$(read_example RINCON_GH_APP_HOMEPAGE)
   fi
   [ -n "$_default_app_name" ] || _default_app_name="Rincon-agent"
   [ -n "$_default_app_homepage" ] || _default_app_homepage="https://github.com/rickhull/rincon"
@@ -408,14 +410,15 @@ token_cache_file() {
 read_cached_token() {
   f=$(token_cache_file)
   [ -f "$f" ] || return 1
-  cached_token=$(sed -n '1p' "$f" 2>/dev/null || true)
-  cached_exp=$(sed -n '2p' "$f" 2>/dev/null || true)
-  [ -n "$cached_token" ] || return 1
-  [ -n "$cached_exp" ] || return 1
-  case $cached_exp in ''|*[!0-9]*) return 1 ;; esac
   now=$(date -u +%s)
-  [ "$cached_exp" -gt "$((now + 60))" ] || return 1
-  printf '%s\n' "$cached_token"
+  awk -v now="$now" '
+    NR==1 { tok=$0 }
+    NR==2 { ex=$0 }
+    END {
+      if (tok == "" || ex !~ /^[0-9]+$/ || ex <= now + 60) exit 1
+      print tok
+    }
+  ' "$f"
 }
 
 write_cached_token() {
@@ -551,11 +554,22 @@ check_auth() {
   error=$(read_capture_err gh_auth)
   merged=$output
   [ -n "$error" ] && merged=$error
-  account=$(printf '%s\n' "$merged" | sed -n 's/.*account \([^ ]*\).*/\1/p' | head -n1)
-  active=false
-  printf '%s\n' "$merged" | grep -Eq 'Active account: true' && active=true || true
-  token_valid=true
-  printf '%s\n' "$merged" | grep -Eiq 'token .* invalid|Failed to log in' && token_valid=false || true
+
+  # Single awk pass extracts account + active/token_valid flags from gh auth status.
+  # Output format: account<TAB>active<TAB>token_valid
+  parsed=$(printf '%s\n' "$merged" | awk '
+    BEGIN { active="false"; valid="true" }
+    !account && match($0, /account [^ ]+/) {
+      account=substr($0, RSTART+8, RLENGTH-8)
+    }
+    /Active account: true/             { active="true" }
+    tolower($0) ~ /token .* invalid|failed to log in/ { valid="false" }
+    END { printf "%s\t%s\t%s\n", account, active, valid }
+  ')
+  account=${parsed%%	*}
+  rest=${parsed#*	}
+  active=${rest%%	*}
+  token_valid=${rest#*	}
 
   jq -n \
     --arg host "${RINCON_HOST:-}" \
