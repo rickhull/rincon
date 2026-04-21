@@ -226,12 +226,23 @@ resolve_defaults() {
     esac
   }
   forge_tool="$script_dir/forge"
+  if [ -n "$forge" ] && [ -x "$forge_tool" ]; then
+    [ -n "$host" ] || host=$("$forge_tool" "$forge" hostname 2>/dev/null || true)
+    [ -n "$cli" ] || cli=$("$forge_tool" "$forge" cli 2>/dev/null || true)
+  fi
   if [ -n "$host" ] && [ -x "$forge_tool" ]; then
+    [ -n "$forge" ] || forge=$("$forge_tool" "$host" key 2>/dev/null || true)
     [ -n "$cli" ] || cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
   fi
-  [ -n "$cli" ] || fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide known host=...)"
+  [ -n "$cli" ] || fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide forge=... or known host=...)"
   [ -n "$forge" ] || forge=$(forge_for_cli "$cli" 2>/dev/null || true)
   [ -n "$forge" ] || fatal_error FATAL_ERROR_MISSING "forge (set forge=... or provide supported cli=...)"
+  if [ -n "$forge" ] && [ -n "$host" ] && [ -x "$forge_tool" ]; then
+    mapped_host=$("$forge_tool" "$forge" hostname 2>/dev/null || true)
+    if [ -n "$mapped_host" ] && [ "$mapped_host" != "$host" ]; then
+      fatal_error FATAL_ERROR_BAD_ARG "forge=$forge maps to host=$mapped_host, got host=$host"
+    fi
+  fi
   if [ -n "$host" ] && [ -x "$forge_tool" ]; then
     mapped_cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
     if [ -n "$mapped_cli" ] && [ "$mapped_cli" != "$cli" ]; then

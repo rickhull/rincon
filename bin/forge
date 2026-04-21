@@ -2,8 +2,9 @@
 # Query forge metadata from forges.config.
 # Usage:
 #   bin/forge list
-#   bin/forge status
-#   bin/forge <key-or-hostname> [field]
+#   bin/forge table
+#   bin/forge <key-or-hostname>
+#   bin/forge <key>.<field>
 
 set -e
 
@@ -12,7 +13,7 @@ SCRIPT_DIR=${0%/*}
 FORGES_CONFIG="${FORGES_CONFIG:-$SCRIPT_DIR/../forges.config}"
 
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-  printf 'usage: bin/forge list\n       bin/forge status\n       bin/forge <key-or-hostname> [field]\n' >&2
+  printf 'usage: bin/forge list\n       bin/forge table\n       bin/forge <key-or-hostname>\n       bin/forge <key>.<field>\n' >&2
   exit 1
 fi
 
@@ -22,20 +23,43 @@ if [ "$1" = "list" ]; then
     {
       if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
       key = m[1]
-      seen[key] = 1
+      field = m[2]
+      value = substr($0, index($0, "=") + 1)
+      if (field == "hostname") hosts[key] = value
+      if (field == "cli") clis[key] = value
     }
-    END { for (key in seen) print key }
+    END {
+      for (key in hosts) {
+        cli = clis[key]
+        if (cli == "") cli = "-"
+        printf "%s: %s (%s)\n", key, hosts[key], cli
+      }
+    }
   ' "$FORGES_CONFIG" | sort
   exit 0
 fi
 
-if [ "$1" = "status" ]; then
+if [ "$1" = "table" ]; then
   printf '%-14s  %-24s  %-8s  %s\n' key hostname cli name
   printf '%-14s  %-24s  %-8s  %s\n' --- -------- --- ----
-  "$0" list | while read -r key; do
-    hostname=$("$0" "$key" hostname 2>/dev/null || true)
-    cli=$("$0" "$key" cli 2>/dev/null || true)
-    name=$("$0" "$key" name 2>/dev/null || true)
+  awk -F= '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      k = m[1]
+      f = m[2]
+      v = substr($0, index($0, "=") + 1)
+      keys[k] = 1
+      if (f == "hostname") host[k] = v
+      if (f == "cli") cli[k] = v
+      if (f == "name") name[k] = v
+    }
+    END {
+      for (k in keys) {
+        printf "%s\t%s\t%s\t%s\n", k, host[k], cli[k], name[k]
+      }
+    }
+  ' "$FORGES_CONFIG" | sort | while IFS="$(printf '\t')" read -r key hostname cli name; do
     printf '%-14s  %-24s  %-8s  %s\n' \
       "$key" "${hostname:--}" "${cli:--}" "${name:--}"
   done
@@ -44,6 +68,22 @@ fi
 
 selector="$1"
 field="${2:-}"
+
+if [ -z "$field" ]; then
+  suffix=${selector##*.}
+  prefix=${selector%.*}
+  # dotted form is key.field only (not hostname.field)
+  case "$selector" in
+    [A-Za-z0-9_-]*.name|[A-Za-z0-9_-]*.hostname|[A-Za-z0-9_-]*.cli|[A-Za-z0-9_-]*.key)
+      selector=$prefix
+      field=$suffix
+      ;;
+  esac
+  if [ -n "$field" ] && printf '%s' "$selector" | grep -q '\.'; then
+    printf 'bin/forge: dotted lookup supports key.field only: %s\n' "$1" >&2
+    exit 1
+  fi
+fi
 
 key=$(
   awk -F= -v sel="$selector" '
@@ -88,16 +128,19 @@ case "$field" in
       {
         if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
         if (m[1] != key) next
-        printf "%s=%s\n", m[2], substr($0, index($0, "=") + 1)
+        if (m[2] == "hostname") {
+          hostname_line = $0
+        } else {
+          lines[++n] = $0
+        }
+      }
+      END {
+        if (hostname_line != "") print hostname_line
+        for (i = 1; i <= n; i++) print lines[i]
       }
     ' "$FORGES_CONFIG"
-    printf 'key=%s\n' "$key"
-    printf 'slug=%s\n' "$key"
-    printf 'shortname=%s\n' "$key"
-    cli_val=$(eval "printf '%s' \"\${entry_cli:-}\"")
-    [ -n "$cli_val" ] && printf 'cli=%s\n' "$cli_val"
     ;;
-  key|slug|shortname)
+  key)
     printf '%s\n' "$key"
     ;;
   cli)
