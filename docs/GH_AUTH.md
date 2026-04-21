@@ -15,7 +15,7 @@ mint_token` using a private key and installation ID stored under XDG.
 
 Long-lived (stored in XDG config):
 
-- `RINCON_GH_APP_ID` — numeric App ID from the app settings page
+- `RINCON_GH_CLIENT_ID` — Client ID from the app settings page (e.g. `Iv1.abc123def456`)
 - `RINCON_GH_INSTALLATION_ID` — installation ID (required; see below)
 
 Runtime:
@@ -41,9 +41,9 @@ gh api /repos/OWNER/REPO/installation | jq .id
 
 ## Core Sequence
 
-1. `register` — create the GitHub App; produces App ID and .pem
+1. `register` — create the GitHub App; produces Client ID and .pem
 2. `install` — install the app on the target account; produces installation ID
-3. `save` — write App ID, .pem, and installation ID to XDG config
+3. `save` — write Client ID, .pem, and installation ID to XDG config
 4. `mint` — `bin/rincon mint_token` exchanges .pem for a 1-hour GH_TOKEN
 5. `run` — `bin/rincon <action>` drives `gh` with that token
 
@@ -54,14 +54,14 @@ Run `bin/rincon ensure_setup forge=github cli=gh` to validate config files.
 
 Default paths under `${XDG_CONFIG_HOME:-$HOME/.config}/rincon/`:
 
-- `github-app.pem` — private key (mode 600)
+- `rincon.pem` — private key (mode 600)
 - `rincon.config` — written by `ensure_setup` or guided prompts (mode 600)
 
 `example.config` in the repo root is the reference template. Copy it to
 `~/.config/rincon/rincon.config`, fill in the two required values, then run
 `bin/rincon ensure_setup` to validate. Or run `bin/rincon setup forge=github cli=gh`
 for the guided prompt flow. The `.pem` path defaults to
-`${rincon_config_dir}/github-app.pem`; set `RINCON_GH_APP_PEM_FILE` only
+`${rincon_config_dir}/rincon.pem`; set `RINCON_GH_APP_PEM_FILE` only
 to override.
 
 `bin/rincon` loads this file automatically on startup if it exists.
@@ -71,7 +71,7 @@ to override.
 `bin/rincon mint_token` (implemented in `bin/gh.sh`):
 
 1. Load `rincon.config` from XDG
-2. Read `RINCON_GH_APP_ID` and `RINCON_GH_APP_PEM_FILE`
+2. Read `RINCON_GH_CLIENT_ID` and `RINCON_GH_APP_PEM_FILE`
 3. Sign a JWT with `openssl` (backdated 60s, expires in 9 min, RS256)
 4. POST to `/app/installations/$RINCON_GH_INSTALLATION_ID/access_tokens`
 5. Extract `.token` from the response and print to stdout

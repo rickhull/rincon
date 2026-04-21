@@ -63,12 +63,14 @@ actions:
     diagnostics                     # required args: none
 
   app registration and installation:
-    setup                           # required args: none
+    start_over                      # required args: none
+    setup_wizard                    # required args: none
     ensure_setup                    # required args: none
     mint_token                      # required args: none (repo=... required if installation id is not configured)
     verify                          # required args: route selector (forge=... or host=... or cli=...)
 
   operations:
+    list_repos                      # required args: route selector (repos accessible to this app installation)
     list_open                       # required args: route selector + repo=...
     create                          # required args: route selector + repo=... + title=... + body=...
                                     # pull_request also requires: head_branch=...
@@ -116,7 +118,7 @@ print_diagnostics() {
   user_name=${USER:-$(id -un 2>/dev/null || printf 'unknown')}
   xdg_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
   rincon_config_dir=${xdg_home}/rincon
-  pem_path=${RINCON_GH_APP_PEM_FILE:-${rincon_config_dir}/github-app.pem}
+  pem_path=${RINCON_GH_APP_PEM_FILE:-${rincon_config_dir}/rincon.pem}
   env_path=${RINCON_ENV_FILE:-${rincon_config_dir}/rincon.config}
   unit_dir=${xdg_home}/systemd/user
   adapter_path="$script_dir/$cli.sh"
@@ -266,7 +268,7 @@ done
 is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
 case $action in
-  diagnostics|setup|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_open|create|comment) ;;
+  diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_repos|list_open|create|comment) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
@@ -282,7 +284,7 @@ case $action in
 esac
 
 case $action in
-  setup|ensure_setup|mint_token)
+  start_over|setup_wizard|ensure_setup|mint_token)
     [ -n "$host" ] || host=github.com
     ;;
 esac

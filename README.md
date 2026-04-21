@@ -24,7 +24,7 @@ Default deployment target for this project is:
 
 Example credential path:
 
-- `${XDG_CONFIG_HOME:-$HOME/.config}/rincon/github-app.pem`
+- `${XDG_CONFIG_HOME:-$HOME/.config}/rincon/rincon.pem`
 
 This is the default documentation posture. The implementation should remain
 adaptable to other environments (container schedulers, other secret stores),
