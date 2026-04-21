@@ -6,7 +6,7 @@ set -eu
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
 home_dir=${HOME:-}
 xdg_config_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
-default_env_file=${xdg_config_home}/rincon/github-app.env
+default_env_file=${xdg_config_home}/rincon/rincon.config
 env_file=${RINCON_ENV_FILE:-$default_env_file}
 
 load_env_file() {
@@ -18,7 +18,7 @@ load_env_file() {
       [ -f "$env_file" ] || fatal_error FATAL_ERROR_NOT_FOUND "env_file=$env_file"
       ;;
   esac
-  # github-app.env is declared as envfile format=shell
+  # rincon.config is envfile format=shell
   # shellcheck disable=SC1090
   . "$env_file"
 }
@@ -63,8 +63,8 @@ actions:
     diagnostics                     # required args: none
 
   app registration and installation:
-    github_app                      # required args: none
-    ensure_github_app               # required args: none
+    setup                           # required args: none
+    ensure_setup                    # required args: none
     mint_token                      # required args: none (repo=... required if installation id is not configured)
     verify                          # required args: route selector (forge=... or host=... or cli=...)
 
@@ -117,7 +117,7 @@ print_diagnostics() {
   xdg_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
   rincon_config_dir=${xdg_home}/rincon
   pem_path=${RINCON_GH_APP_PEM_FILE:-${rincon_config_dir}/github-app.pem}
-  env_path=${RINCON_ENV_FILE:-${rincon_config_dir}/github-app.env}
+  env_path=${RINCON_ENV_FILE:-${rincon_config_dir}/rincon.config}
   unit_dir=${xdg_home}/systemd/user
   adapter_path="$script_dir/rincon.$forge.$cli.sh"
 
@@ -266,7 +266,7 @@ done
 is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
 case $action in
-  diagnostics|github_app|ensure_github_app|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_open|create|comment) ;;
+  diagnostics|setup|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_open|create|comment) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
@@ -282,7 +282,7 @@ case $action in
 esac
 
 case $action in
-  github_app|ensure_github_app|mint_token)
+  setup|ensure_setup|mint_token)
     [ -n "$host" ] || host=github.com
     ;;
 esac

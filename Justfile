@@ -51,7 +51,10 @@ list-open-issues *args:
   rincon list_open forge=github cli=gh artifact=issue {{args}}
 
 setup-github-app:
-  rincon ensure_github_app
+  rincon setup forge=github cli=gh
+
+ensure-setup:
+  rincon ensure_setup forge=github cli=gh
 
 gh-app-token repo="rickhull/envfile":
   rincon mint_token repo='{{repo}}'

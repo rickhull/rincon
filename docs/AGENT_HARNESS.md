@@ -2,168 +2,113 @@
 
 ## Problem Statement
 
-Rincon is not an LLM itself. It is a scheduler/dispatcher that needs a reliable way to run an agent on a timed basis, with authenticated forge access (`gh`, later `glab`/`tea`), bounded scope, and auditable outputs.
+Rincon is a scheduler/dispatcher, not an LLM itself. It needs a reliable
+way to run an agent on a timed basis with authenticated forge access,
+bounded scope, and auditable output.
 
-The core harness problem is:
+The core harness contract:
 
 1. wake up on schedule (`systemd --user`)
 2. establish execution context (repo, `PATH`, `XDG_*`, config)
-3. establish forge auth (`GH_TOKEN` or `gh auth` context)
+3. establish forge auth (`GH_TOKEN` via `bin/rincon mint_token`)
 4. run one bounded agent task non-interactively
-5. capture logs/results and exit with clear status
+5. capture output and exit with a clear status code
 
-## Shape of a Good Harness for Rincon
+## What a Good Harness Looks Like for Rincon
 
-For Rincon, a harness should be:
+- **Headless-first**: no TTY or UI assumptions; takes a prompt and exits
+- **Deterministic**: explicit inputs, explicit timeout, no hidden state
+- **Least privilege**: scoped token, minimal filesystem/network scope
+- **Auditable**: structured logs, clear success/failure exit codes
+- **Composable**: Rincon owns routing and auth; the harness is swappable
 
-- **Headless-first**: no TTY/UI assumptions.
-- **Deterministic**: explicit prompt template, explicit inputs, explicit timeout.
-- **Least privilege**: scoped token and minimal filesystem/network scope.
-- **Auditable**: structured logs, command transcript, clear success/failure exit codes.
-- **Composable**: Rincon keeps owning routing (`forge`, `host`, `cli`, artifact) while harness swaps are possible.
+Architecture:
 
-A practical architecture is:
+```
+systemd timer -> bin/rincon-run wrapper -> harness CLI
+```
 
-- `systemd` timer -> `bin/rincon-run` wrapper -> agent CLI
-- wrapper prepares env/auth and then executes exactly one action run
-- wrapper stores output in journald + file log
+The wrapper prepares env/auth, invokes one harness action, and stores
+output in journald or a log file.
 
-## Primary Open-Source Candidates
+## Harness Tiers
 
-Rincon should prioritize open-source harnesses first, with a common wrapper contract.
+### Tier 1 — Primary harness candidates
 
-## 1) opencode
+These support true non-interactive invocation, preconfigurable approval
+modes, and bounded single-action execution:
 
-Pros:
-- Strong automation surface (`run` style workflows, headless/server-oriented usage).
-- Good fit for bounded, non-interactive scheduled runs.
-- Open ecosystem and easier local instrumentation.
+- **Codex CLI** (`codex exec`) — strongest match for batch worker semantics
+- **Gemini CLI** (`-p/--prompt`) — viable; requires hard timeout and watchdog
+- **opencode** (`opencode run`) — promising; pilot before standardizing
 
-Cons:
-- Operational behavior still depends on model/provider adapters.
-- Needs disciplined timeout/log policy in Rincon wrapper.
+### Tier 2 — Patch sidecar
 
-## 2) Pi (OpenClaw runtime)
+- **aider** (`--message`) — excellent for targeted file-edit jobs; not a
+  general harness
 
-Pi should be treated as the OpenClaw execution runtime, not as a standalone CLI harness.
+### Tier 3 — Transform/utility layer
 
-Pros:
-- Powerful agent runtime with tools/session model when embedded in an OpenClaw control plane.
-- Good fit if Rincon eventually wants stateful, long-lived agent sessions.
+- **Simon Willison's `llm`** — strong for deterministic prompt-in/text-out
+  steps (summaries, drafts, classification); not a repo-editing harness
 
-Cons:
-- Not a simple one-shot subprocess harness for timer-driven jobs.
-- Session/branching model is the opposite of Rincon’s preferred “single bounded action, then exit” contract.
-- Adopting Pi implies an architectural shift (Rincon as policy/control layer over OpenClaw), not just a backend swap.
+### Tier 4 — Autonomous runtime (deferred)
 
-## 3) gemini-cli
+- **Pi (OpenClaw)** — a session-based embedded agent runtime, not a CLI
+  harness; relevant only if Rincon evolves into a control plane over a
+  stateful agent platform; not the right shape for one-shot timer jobs
 
-Pros:
-- Headless usage is straightforward for scripted runs.
-- Good candidate for first-pass automation in scheduled contexts.
-- Open client surface with practical CLI ergonomics.
+### Deferred milestone
 
-Cons:
-- Provider/API coupling still affects portability.
-- Need clear output normalization for Rincon logs/artifacts.
+- **Claude-compatible backend** — a major compatibility target once the
+  harness contract is stable; broadens deployable agent backends
 
-## 4) codex
+## Key Requirements for Any Harness
 
-Pros:
-- Strong coding-agent alignment and non-interactive execution path.
-- Open client surface and active ecosystem.
-- Good long-term fit for repository operations.
+A harness fails for Rincon if it violates any of these:
 
-Cons:
-- Behavior and flags may evolve; pin versions and validate in CI.
-- Must enforce strict guardrails for bounded execution and parseability.
+1. **Job semantics**: one invocation, one work item, one result, exit.
+   Anything requiring a sticky session or human "continue?" is wrong.
 
-## Secondary / Milestone Target
+2. **Preconfigured approvals**: a timer cannot click "yes." Approval must
+   be set in advance or the task must be read-only.
 
-## Claude-compatible (deferred)
+3. **Scoped workspace**: hand the harness a repo root or disposable
+   worktree, not an open-ended filesystem.
 
-Rincon should initially background Claude-specific integration.  
-However, **Claude-compatible operation is a major milestone** because it materially broadens deployable agent backends. Treat this as a compatibility target once the open-source harness contract is stable.
+4. **Boring failure modes**: the scheduler must be able to distinguish
+   success, no-op, retryable failure, permanent failure, and timeout.
+   A harness that hangs silently makes Rincon untrustworthy.
 
-## Focused Scriptable CLI Tools (Sidecar Layer)
+## Rincon Worker Contract (target)
 
-These are command-line tools with narrower, script-first interaction models.
-They are useful for Rincon orchestration glue, targeted generation, and patch flows, even when they are not the primary full harness.
+```
+rincon-run \
+  --repo /path/to/repo \
+  --work-item-id 123 \
+  --mode update-artifact \
+  --target docs/FOO.md \
+  --harness codex \
+  --timeout 900
+```
 
-## Simon Willison `llm` family
+Expected output shape:
 
-Pros:
-- Strong shell/script ergonomics.
-- Good for deterministic prompt-in / text-out steps.
-- Easy to compose into existing wrapper pipelines.
+```json
+{
+  "status": "success|noop|retryable_failure|permanent_failure|timeout",
+  "artifact_paths": ["docs/FOO.md"],
+  "changed_files": ["docs/FOO.md"],
+  "summary": "...",
+  "exit_code": 0
+}
+```
 
-Cons:
-- Not a full autonomous coding harness by default.
-- Multi-step stateful behavior must be built externally.
+Rincon owns the semantics; the harness adapter maps into them.
 
-Rincon fit:
-- Excellent sidecar for summaries, issue/PR draft text, classification, and lightweight transforms.
+## Build Order
 
-## aider
-
-Pros:
-- Practical CLI flow for patch-oriented coding tasks.
-- Scriptable enough for bounded repo edits.
-- Good for focused “edit this file set” interactions.
-
-Cons:
-- Interaction model is narrower than full agent harnesses.
-- May need additional wrappers for richer event/telemetry output.
-
-Rincon fit:
-- Useful for targeted code-change jobs when the task is explicitly patch-centric.
-
-## Similar command-line oriented tools
-
-Other scriptable CLIs in this class can be adopted under the same sidecar contract:
-
-- deterministic stdin/stdout behavior
-- explicit timeout and exit code semantics
-- easy integration with Rincon logs and artifact metadata
-
-These tools complement full harnesses; they do not replace the primary harness contract for scheduled autonomous runs.
-
-## Decision Matrix (Rincon-Oriented)
-
-| Harness | Headless/Non-Interactive | Bounded Execution Fit | Automation Accessibility | Near-Term Rincon Priority |
-|---|---|---|---|---|
-| opencode | strong | strong | strong | high |
-| Pi (OpenClaw runtime) | medium | low (for one-shot) | medium | low unless architecture shifts |
-| gemini-cli | strong | strong | strong | high |
-| codex | strong | strong | medium-strong | high |
-| Claude-compatible | strong | strong | medium | deferred milestone |
-
-## Recommendation for Rincon
-
-Start with a **thin shell harness contract** and keep backend choice pluggable:
-
-1. Phase 1: deterministic wrapper + `bin/rincon` commands + auth checks.
-2. Phase 2: pilot `opencode` and `gemini-cli` as primary open-source harnesses.
-3. Phase 3: add `codex` backend and normalize outputs across harnesses.
-4. Phase 4: land Claude-compatible backend as milestone compatibility target.
-
-## Architectural Fork: CLI Harness vs Runtime Platform
-
-Rincon currently aligns with:
-
-- stateless job execution
-- one bounded action per wake-up
-- strict timeout + exit semantics
-
-That favors CLI harnesses.
-
-Pi/OpenClaw aligns with:
-
-- stateful sessions
-- internal task decomposition and tool chains
-- longer-lived runtime control
-
-That is a different operating model.  
-If Rincon later adopts Pi, treat it as a deliberate platform shift, not a drop-in harness replacement.
-
-This keeps Rincon simple, testable, and backend-agnostic while still enabling full agentic operation.
+1. Phase 1: thin shell harness contract + `bin/rincon` commands + auth
+2. Phase 2: pilot Codex CLI and Gemini CLI as primary harnesses
+3. Phase 3: add opencode backend after proving unattended repo-edit cases
+4. Phase 4: Claude-compatible backend as milestone compatibility target

@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 home_dir=${HOME:-}
 xdg_config_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
 rincon_config_dir=${xdg_config_home}/rincon
-appenv_file=${RINCON_ENV_FILE:-${rincon_config_dir}/github-app.env}
+appenv_file=${RINCON_ENV_FILE:-${rincon_config_dir}/rincon.config}
 pem_file_default=${rincon_config_dir}/github-app.pem
 
 fatal_error() {
@@ -102,7 +102,7 @@ api_base() {
 
 load_app_env() {
   [ -f "$appenv_file" ] || fatal_error FATAL_ERROR_MISSING "appenv=$appenv_file"
-  # github-app.env is declared as envfile format=shell
+  # rincon.config (XDG) is envfile format=shell
   # shellcheck disable=SC1090
   . "$appenv_file"
 }
@@ -140,145 +140,210 @@ resolve_installation_id() {
 
 # ---- Install-time actions (GitHub App bootstrap) ----
 
-github_app() {
-  host_display=${RINCON_HOST:-github.com}
-  reg_url="https://${host_display}/settings/apps/new"
-  printf '%s\n' \
-    "Rincon GitHub App Setup" \
-    "" \
-    "  1. Register:  Create a GitHub App under your account -- produces an App ID and a private key (.pem)." \
-    "                ${reg_url}" \
-    "  2. Install:   Install the registered app on your account -- grants per-repo access and produces an installation ID." \
-    "                https://${host_display}/settings/apps" \
-    "  3. Save:      Write the App ID, installation ID, and .pem path to local config files under ${rincon_config_dir}" \
-    "" \
-    "---" \
-    "" \
-    "Registering a GitHub App creates the app definition: a named identity" \
-    "that belongs to your account and carries a set of permissions. GitHub" \
-    "assigns it an App ID, a stable numeric identifier. You also generate a" \
-    "private key (.pem) here -- this is the long-lived secret Rincon uses to" \
-    "sign JWTs at runtime. Guard it like an SSH key. It never expires until" \
-    "you rotate it." \
-    "" \
-    "Installing the app is a separate step. Installation is what actually" \
-    "grants the app access to resources: you pick an account (personal or org)" \
-    "and choose which repos are in scope. GitHub assigns an installation ID to" \
-    "each install. Rincon uses the installation ID to mint short-lived tokens" \
-    "(valid 1 hour) at runtime. You can install on multiple accounts" \
-    "independently; each gets its own installation ID." \
-    "" \
-    "Saving local config means placing two files under ${rincon_config_dir}:" \
-    "the .pem file and an env file with the App ID, .pem path, and" \
-    "installation ID. Run bin/rincon ensure_github_app to validate both files." \
-    "After that, bin/rincon mint_token exchanges the .pem for a live token" \
-    "and everything else follows." \
-    "" \
-    "---" \
-    "" \
-    "Step 1: Register" \
-    "  - Navigate to: ${reg_url}" \
-    "  - Name the app (e.g. rincon-<yourusername>). Homepage URL can be anything." \
-    "  - Uncheck 'Active' under Webhooks -- Rincon does not use them." \
-    "  - Set permissions:" \
-    "      Issues:        Read & Write" \
-    "      Pull requests: Read & Write" \
-    "      Metadata:      Read-only  (required by GitHub)" \
-    "  - 'Where can this GitHub App be installed?' -> 'Only on this account' is fine for personal use." \
-    "  - Click 'Create GitHub App'. Record the App ID shown at the top of the settings page." \
-    "  - Scroll to 'Private keys', click 'Generate a private key'. A .pem file will download." \
-    "  - Skip this step if you already have a suitable registered Rincon app." \
-    "" \
-    "Step 2: Install" \
-    "  - On the app settings page, click 'Install App' in the left sidebar." \
-    "  - Click 'Install' next to your personal account or target organization." \
-    "  - Choose 'All repositories' or select specific repos (e.g. just the target repo)." \
-    "  - After install, note the installation ID from the URL: .../installations/<ID>." \
-    "  - Or resolve it later: gh api /repos/OWNER/REPO/installation | jq .id" \
-    "" \
-    "Step 3: Save" \
-    "  - Move the downloaded .pem to: ${rincon_config_dir}/github-app.pem" \
-    "  - Set permissions: chmod 600 ${rincon_config_dir}/github-app.pem" \
-    "  - Write ${appenv_file} (mode 600):" \
-    "      RINCON_GH_APP_ID=<your App ID>" \
-    "      RINCON_GH_APP_PEM_FILE=${rincon_config_dir}/github-app.pem" \
-    "      RINCON_GH_INSTALLATION_ID=<your installation ID>  # optional but preferred" \
-    "  - Validate: bin/rincon ensure_github_app" \
-    "" \
-    "After setup:" \
-    "  bin/rincon mint_token repo=OWNER/REPO              # print a fresh installation token" \
-    "  bin/rincon check_all forge=github artifact=issue repo=OWNER/REPO  # full preflight"
+load_rincon_config() {
+  [ -f "$appenv_file" ] || return 0
+  # shellcheck disable=SC1090
+  . "$appenv_file"
 }
 
-ensure_github_app() {
+# prompt VARNAME "label" ["default"]
+# Prints: label [default] >  (or label > ) and reads a line.
+# Sets VARNAME to the input, or to default if input is empty and default given.
+prompt() {
+  _p_var="$1"
+  _p_label="$2"
+  _p_default="${3:-}"
+  if [ -n "$_p_default" ]; then
+    printf '%s [%s] > ' "$_p_label" "$_p_default"
+  else
+    printf '%s > ' "$_p_label"
+  fi
+  read -r _p_input
+  if [ -z "$_p_input" ] && [ -n "$_p_default" ]; then
+    _p_input="$_p_default"
+  fi
+  eval "$_p_var=\"\$_p_input\""
+}
+
+setup() {
+  host_display=${RINCON_HOST:-github.com}
+
+  # Load defaults from example.config if present (never writes it, never uses REQUIRED)
+  repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+  example_cfg="${repo_root}/example.config"
+  _default_app_name="Rincon-agent"
+  _default_app_homepage="https://github.com/rickhull/rincon"
+  if [ -f "$example_cfg" ]; then
+    _v=$(grep "^RINCON_GH_APP_NAME=" "$example_cfg" | cut -d= -f2-)
+    [ -n "$_v" ] && _default_app_name="$_v"
+    _v=$(grep "^RINCON_GH_APP_HOMEPAGE=" "$example_cfg" | cut -d= -f2-)
+    [ -n "$_v" ] && _default_app_homepage="$_v"
+  fi
+
+  printf '\n=== Rincon GitHub App Setup ===\n\n'
+  printf 'This wizard will guide you through three steps:\n'
+  printf '  1. Register a GitHub App (produces an App ID and a .pem key)\n'
+  printf '  2. Install that app on your account (produces an Installation ID)\n'
+  printf '  3. Save credentials to %s\n' "$rincon_config_dir"
+  printf '\n'
+
+  # --- Step 1: App name ---
+  prompt setup_app_name "App name" "$_default_app_name"
+
+  # --- Step 2: Homepage URL ---
+  prompt setup_app_homepage "Homepage URL" "$_default_app_homepage"
+
+  # --- Step 3: Load registration URL ---
+  _encoded_name=$(printf '%s' "$setup_app_name" | sed 's/ /+/g')
+  _encoded_url=$(printf '%s' "$setup_app_homepage" | sed 's|:|%3A|g; s|/|%2F|g')
+  reg_url="https://${host_display}/settings/apps/new?name=${_encoded_name}&url=${_encoded_url}&public=false&webhook_active=false&contents=write&issues=write&pull_requests=write&metadata=read"
+  printf '\nLoad this URL in your web browser (name, homepage, permissions are pre-filled):\n\n'
+  printf '  %s\n\n' "$reg_url"
+  prompt _pause "press enter once the page has loaded"
+
+  # --- Step 4: Submit the form ---
+  printf '\nVerify these pre-filled values on the form:\n\n'
+  printf '  App name:         %s\n' "$setup_app_name"
+  printf '  Homepage URL:     %s\n' "$setup_app_homepage"
+  printf '  Webhook Active:   false\n'
+  printf '  Public:           false\n'
+  printf '\n'
+  printf '  Permissions (Repository):\n'
+  printf '    Contents:       Read & Write\n'
+  printf '    Issues:         Read & Write\n'
+  printf '    Pull requests:  Read & Write\n'
+  printf '    Metadata:       Read-only\n'
+  printf '\n'
+  printf 'Click "Create GitHub App".\n'
+  prompt _pause "press enter when the app is created"
+
+  # --- Step 5: App ID ---
+  prompt setup_app_id "App ID"
+  while [ -z "$setup_app_id" ]; do
+    printf 'App ID is required.\n'
+    prompt setup_app_id "App ID"
+  done
+
+  printf '\n'
+  printf '  App name:    %s\n' "$setup_app_name"
+  printf '  Homepage:    %s\n' "$setup_app_homepage"
+  printf '  App ID:      %s\n' "$setup_app_id"
+  printf '\n'
+
+  # --- Step 6: Generate private key ---
+  printf 'Scroll to "Private keys" -> "Generate a private key".\n'
+  printf 'A .pem file will download -- guard it like an SSH private key.\n'
+  prompt _pause "press enter when the .pem file is downloaded"
+
+  # --- Step 7: Install the app ---
+  printf '\nNow install the app on your account:\n\n'
+  printf '  https://%s/settings/apps\n\n' "$host_display"
+  printf 'Click your app -> "Install App" in the left sidebar.\n'
+  printf 'Click "Install" next to your account or target org.\n'
+  printf 'Choose "All repositories" or select specific repos.\n'
+  prompt _pause "press enter when the app is installed"
+
+  # --- Step 8: Installation ID ---
+  printf '\nThe installation ID is in the URL after installing:\n'
+  printf '  .../installations/<ID>\n\n'
+  prompt setup_installation_id "Installation ID"
+  while [ -z "$setup_installation_id" ]; do
+    printf 'Installation ID is required.\n'
+    prompt setup_installation_id "Installation ID"
+  done
+
+  printf '\n'
+  printf '  App name:         %s\n' "$setup_app_name"
+  printf '  Homepage:         %s\n' "$setup_app_homepage"
+  printf '  App ID:           %s\n' "$setup_app_id"
+  printf '  Installation ID:  %s\n' "$setup_installation_id"
+  printf '\n'
+
+  # --- Step 9: Place the .pem ---
+  printf 'Move the downloaded .pem file to:\n\n'
+  printf '  %s\n\n' "$pem_file_default"
+  printf '  mv ~/Downloads/*.pem %s\n' "$pem_file_default"
+  prompt _pause "press enter when the .pem is in place"
+
+  # --- Step 10: Write config ---
+  printf '\nWriting %s ...\n' "$appenv_file"
+  mkdir -p "$rincon_config_dir"
+  cat > "$appenv_file" <<EOF
+# rincon.config — written by bin/rincon setup
+# format: envfile format=shell
+RINCON_GH_APP_NAME=${setup_app_name}
+RINCON_GH_APP_HOMEPAGE=${setup_app_homepage}
+RINCON_GH_APP_ID=${setup_app_id}
+RINCON_GH_INSTALLATION_ID=${setup_installation_id}
+EOF
+  chmod 600 "$appenv_file"
+  printf 'done\n\n'
+
+  printf 'Running ensure_setup to validate...\n\n'
+  ensure_setup
+}
+
+ensure_setup() {
   need_cmd chmod
   pem="$rincon_config_dir/github-app.pem"
-  appenv="$appenv_file"
-  missing=0
+  cfg="$appenv_file"
   hard_fail=0
-  warn=0
 
   matcher_cmd=$(cmd_path rg)
   [ -n "$matcher_cmd" ] || matcher_cmd=$(cmd_path grep)
-  [ -n "$matcher_cmd" ] || fatal_error FATAL_ERROR_UNAVAILABLE "neither rg nor grep is available for metadata checks"
+  [ -n "$matcher_cmd" ] || fatal_error FATAL_ERROR_UNAVAILABLE "neither rg nor grep is available for key checks"
 
   mode() {
     stat -c "%a" "$1" 2>/dev/null || stat -f "%Lp" "$1" 2>/dev/null || printf "unknown"
   }
+  has_sentinel() {
+    "$matcher_cmd" -q "^[[:space:]]*${1}=REQUIRED" "$cfg"
+  }
   has_key() {
-    key=$1
-    "$matcher_cmd" -q "^[[:space:]]*${key}=" "$appenv"
+    "$matcher_cmd" -q "^[[:space:]]*${1}=" "$cfg"
   }
 
-  printf "Rincon install files\n\n"
-  for f in "$pem" "$appenv"; do
-    if [ -f "$f" ]; then
-      printf "found: %s (mode=%s)\n" "$f" "$(mode "$f")"
+  printf "ensure_setup forge=github\n\n"
+
+  printf "config: %s\n" "$cfg"
+  if [ ! -f "$cfg" ]; then
+    printf "  not found\n\n"
+    printf "To create it, either:\n"
+    printf "  cp example.config %s\n" "$cfg"
+    printf "  (then edit %s)\n" "$cfg"
+    printf "or:\n"
+    printf "  bin/rincon setup forge=github cli=gh  (guided prompts)\n"
+    exit 1
+  fi
+  printf "  found (mode=%s)\n\n" "$(mode "$cfg")"
+
+  for key in RINCON_GH_APP_ID RINCON_GH_INSTALLATION_ID; do
+    if has_sentinel "$key"; then
+      printf "ERROR: %s is still set to REQUIRED\n" "$key"
+      hard_fail=1
+    elif has_key "$key"; then
+      printf "ok:   %s\n" "$key"
     else
-      printf "missing: %s\n" "$f"
-      missing=1
+      printf "ERROR: %s is missing\n" "$key"
+      hard_fail=1
     fi
   done
-  if [ "$missing" -ne 0 ]; then
-    printf "\nERROR: required install files are missing.\n"
-    printf "Expected files:\n- %s\n- %s\n" "$pem" "$appenv"
-    printf "Expected metadata format: envfile format=shell (%s)\n" "$appenv"
-    printf "Create both files, then rerun: bin/rincon ensure_github_app\n"
-    exit 1
-  fi
 
-  chmod 600 "$pem" "$appenv"
-  printf "\nmetadata keys (%s):\n" "$appenv"
-  if has_key RINCON_GH_APP_ID; then
-    printf "ok:   RINCON_GH_APP_ID\n"
-  else
-    printf "ERROR: missing required key RINCON_GH_APP_ID\n"
-    hard_fail=1
-  fi
-  if has_key RINCON_GH_APP_PEM_FILE; then
-    printf "ok:   RINCON_GH_APP_PEM_FILE\n"
-  else
-    printf "ERROR: missing required key RINCON_GH_APP_PEM_FILE\n"
-    hard_fail=1
-  fi
-  if has_key RINCON_GH_INSTALLATION_ID; then
-    printf "ok:   RINCON_GH_INSTALLATION_ID (preferred)\n"
-  else
-    printf "WARN: missing preferred key RINCON_GH_INSTALLATION_ID\n"
-    printf "      fallback is repo-based installation lookup during minting.\n"
-    warn=1
-  fi
-
-  printf "\npermissions fixed:\n"
-  printf "%s (mode=%s)\n" "$pem" "$(mode "$pem")"
-  printf "%s (mode=%s)\n" "$appenv" "$(mode "$appenv")"
   if [ "$hard_fail" -ne 0 ]; then
-    printf "\nERROR: github-app.env is missing required keys.\n"
+    printf "\nEdit %s and rerun: bin/rincon ensure_setup\n" "$cfg"
     exit 1
   fi
-  if [ "$warn" -ne 0 ]; then
-    printf "\nNOTE: install is usable, but not in preferred state.\n"
+
+  printf "\npem:    %s\n" "$pem"
+  if [ -f "$pem" ]; then
+    printf "  found (mode=%s)\n" "$(mode "$pem")"
+  else
+    printf "  ERROR: not found -- place it at %s\n" "$pem"
+    exit 1
   fi
+
+  chmod 600 "$cfg" "$pem"
+  printf "\nok: forge=github ready\n"
 }
 
 mint_token() {
@@ -625,8 +690,8 @@ do_comment() {
 }
 
 case ${RINCON_ACTION:-} in
-  github_app) github_app ;;
-  ensure_github_app) ensure_github_app ;;
+  setup) setup ;;
+  ensure_setup) ensure_setup ;;
   mint_token) mint_token ;;
   verify) verify ;;
   status) status_base ;;
