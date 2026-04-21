@@ -479,9 +479,6 @@ ensure_token() {
 verify() {
   need_cmd gh
   need_cmd jq
-  if [ "${RINCON_DRY_RUN:-0}" = 1 ]; then
-    return 0
-  fi
   ensure_token
   gh auth status >/dev/null 2>&1 || fatal_error FATAL_ERROR_UNAVAILABLE "gh_auth"
 }
@@ -719,6 +716,41 @@ do_list_open() {
   fi
 }
 
+dry_run_pr() {
+  jq -n \
+    --arg forge "$RINCON_FORGE" --arg host "${RINCON_HOST:-}" \
+    --arg cli "${RINCON_CLI:-}" --arg repo "$RINCON_REPO" \
+    --arg base "$RINCON_BASE_BRANCH" --arg head "$RINCON_HEAD_BRANCH" \
+    --arg title "$RINCON_TITLE" --arg body "$1" \
+    --arg label "${RINCON_LABEL:-}" \
+    '{forge:$forge, host:$host, cli:$cli, artifact:"pull_request",
+      action:"create", dry_run:true,
+      repo:$repo, base_branch:$base, head_branch:$head,
+      title:$title, body:$body, label:$label}'
+}
+
+dry_run_issue() {
+  jq -n \
+    --arg forge "$RINCON_FORGE" --arg host "${RINCON_HOST:-}" \
+    --arg cli "${RINCON_CLI:-}" --arg repo "$RINCON_REPO" \
+    --arg title "$RINCON_TITLE" --arg body "$1" \
+    --arg label "${RINCON_LABEL:-}" \
+    '{forge:$forge, host:$host, cli:$cli, artifact:"issue",
+      action:"create", dry_run:true,
+      repo:$repo, title:$title, body:$body, label:$label}'
+}
+
+dry_run_comment() {
+  jq -n \
+    --arg forge "$RINCON_FORGE" --arg host "${RINCON_HOST:-}" \
+    --arg cli "${RINCON_CLI:-}" --arg artifact "$RINCON_ARTIFACT" \
+    --arg repo "$RINCON_REPO" --arg number "$RINCON_NUMBER" \
+    --arg body "$RINCON_COMMENT_BODY" \
+    '{forge:$forge, host:$host, cli:$cli, artifact:$artifact,
+      action:"comment", dry_run:true,
+      repo:$repo, number:$number, body:$body}'
+}
+
 do_create_pull_request() {
   require_repo
   [ -n "${RINCON_TITLE:-}" ] || fatal_error FATAL_ERROR_MISSING "title"
@@ -726,37 +758,15 @@ do_create_pull_request() {
   [ -n "${RINCON_HEAD_BRANCH:-}" ] || fatal_error FATAL_ERROR_MISSING "head_branch"
   effective_body=$(body_with_marker)
   repo_arg=$(repo_selector)
+  [ "${RINCON_DRY_RUN:-0}" = 1 ] && { dry_run_pr "$effective_body"; return 0; }
 
-  if [ "${RINCON_DRY_RUN:-0}" = 1 ]; then
-    jq -n \
-      --arg repo "$RINCON_REPO" \
-      --arg host "${RINCON_HOST:-}" \
-      --arg cli "${RINCON_CLI:-}" \
-      --arg base "$RINCON_BASE_BRANCH" \
-      --arg head "$RINCON_HEAD_BRANCH" \
-      --arg title "$RINCON_TITLE" \
-      --arg body "$effective_body" \
-      --arg label "${RINCON_LABEL:-}" \
-      '{forge:"github", host:$host, cli:$cli, artifact:"pull_request", action:"create", dry_run:true, repo:$repo, base_branch:$base, head_branch:$head, title:$title, body:$body, label:$label}'
-    return 0
-  fi
-
-  if [ -n "${RINCON_LABEL:-}" ]; then
-    gh pr create \
-      --repo "$repo_arg" \
-      --base "$RINCON_BASE_BRANCH" \
-      --head "$RINCON_HEAD_BRANCH" \
-      --title "$RINCON_TITLE" \
-      --body "$effective_body" \
-      --label "$RINCON_LABEL"
-  else
-    gh pr create \
-      --repo "$repo_arg" \
-      --base "$RINCON_BASE_BRANCH" \
-      --head "$RINCON_HEAD_BRANCH" \
-      --title "$RINCON_TITLE" \
-      --body "$effective_body"
-  fi
+  gh pr create \
+    --repo "$repo_arg" \
+    --base "$RINCON_BASE_BRANCH" \
+    --head "$RINCON_HEAD_BRANCH" \
+    --title "$RINCON_TITLE" \
+    --body "$effective_body" \
+    ${RINCON_LABEL:+--label "$RINCON_LABEL"}
 }
 
 do_create_issue() {
@@ -765,31 +775,13 @@ do_create_issue() {
   [ -n "${RINCON_BODY:-}" ] || fatal_error FATAL_ERROR_MISSING "body"
   effective_body=$(body_with_marker)
   repo_arg=$(repo_selector)
+  [ "${RINCON_DRY_RUN:-0}" = 1 ] && { dry_run_issue "$effective_body"; return 0; }
 
-  if [ "${RINCON_DRY_RUN:-0}" = 1 ]; then
-    jq -n \
-      --arg repo "$RINCON_REPO" \
-      --arg host "${RINCON_HOST:-}" \
-      --arg cli "${RINCON_CLI:-}" \
-      --arg title "$RINCON_TITLE" \
-      --arg body "$effective_body" \
-      --arg label "${RINCON_LABEL:-}" \
-      '{forge:"github", host:$host, cli:$cli, artifact:"issue", action:"create", dry_run:true, repo:$repo, title:$title, body:$body, label:$label}'
-    return 0
-  fi
-
-  if [ -n "${RINCON_LABEL:-}" ]; then
-    gh issue create \
-      --repo "$repo_arg" \
-      --title "$RINCON_TITLE" \
-      --body "$effective_body" \
-      --label "$RINCON_LABEL"
-  else
-    gh issue create \
-      --repo "$repo_arg" \
-      --title "$RINCON_TITLE" \
-      --body "$effective_body"
-  fi
+  gh issue create \
+    --repo "$repo_arg" \
+    --title "$RINCON_TITLE" \
+    --body "$effective_body" \
+    ${RINCON_LABEL:+--label "$RINCON_LABEL"}
 }
 
 do_comment() {
@@ -798,18 +790,7 @@ do_comment() {
   [ -n "${RINCON_COMMENT_BODY:-}" ] || fatal_error FATAL_ERROR_MISSING "comment_body"
   subcmd=$(artifact_subcommand)
   repo_arg=$(repo_selector)
-
-  if [ "${RINCON_DRY_RUN:-0}" = 1 ]; then
-    jq -n \
-      --arg repo "$RINCON_REPO" \
-      --arg host "${RINCON_HOST:-}" \
-      --arg cli "${RINCON_CLI:-}" \
-      --arg artifact "$RINCON_ARTIFACT" \
-      --arg number "$RINCON_NUMBER" \
-      --arg body "$RINCON_COMMENT_BODY" \
-      '{forge:"github", host:$host, cli:$cli, artifact:$artifact, action:"comment", dry_run:true, repo:$repo, number:$number, body:$body}'
-    return 0
-  fi
+  [ "${RINCON_DRY_RUN:-0}" = 1 ] && { dry_run_comment; return 0; }
 
   gh "$subcmd" comment "$RINCON_NUMBER" \
     --repo "$repo_arg" \

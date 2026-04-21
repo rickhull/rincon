@@ -18,9 +18,12 @@ load_env_file() {
       [ -f "$env_file" ] || fatal_error FATAL_ERROR_NOT_FOUND "env_file=$env_file"
       ;;
   esac
-  # rincon.config is envfile format=shell
+  # set -a auto-exports all assignments sourced from the env file,
+  # so tokens like GH_TOKEN reach the adapter without explicit re-export.
+  set -a
   # shellcheck disable=SC1090
   . "$env_file"
+  set +a
 }
 
 forge=${RINCON_FORGE:-}
@@ -192,47 +195,22 @@ print_diagnostics() {
 }
 
 resolve_defaults() {
-  forge_for_cli() {
-    case $1 in
-      gh) printf '%s\n' github ;;
-      glab) printf '%s\n' gitlab ;;
-      tea) printf '%s\n' forgejo ;;
-      *) return 1 ;;
-    esac
-  }
   forge_tool="$script_dir/forge"
   if [ -n "$forge" ] && [ -x "$forge_tool" ]; then
-    [ -n "$host" ] || host=$("$forge_tool" "$forge" hostname 2>/dev/null || true)
-    [ -n "$cli" ] || cli=$("$forge_tool" "$forge" cli 2>/dev/null || true)
+    [ -n "$host" ] || host=$("$forge_tool" "$forge.hostname" 2>/dev/null || true)
+    [ -n "$cli" ] || cli=$("$forge_tool" "$forge.cli" 2>/dev/null || true)
   fi
-  if [ -n "$host" ] && [ -x "$forge_tool" ]; then
-    [ -n "$forge" ] || forge=$("$forge_tool" "$host" key 2>/dev/null || true)
-    [ -n "$cli" ] || cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
-  fi
-  [ -n "$cli" ] || fatal_error FATAL_ERROR_MISSING "cli (set cli=... or provide forge=... or known host=...)"
-  [ -n "$forge" ] || forge=$(forge_for_cli "$cli" 2>/dev/null || true)
-  [ -n "$forge" ] || fatal_error FATAL_ERROR_MISSING "forge (set forge=... or provide supported cli=...)"
+  [ -n "$cli" ] || fatal_error FATAL_ERROR_MISSING "cli (set cli=... or forge=... or host=...)"
+  [ -n "$forge" ] || fatal_error FATAL_ERROR_MISSING "forge (set forge=... or host=...)"
   if [ -n "$forge" ] && [ -n "$host" ] && [ -x "$forge_tool" ]; then
-    mapped_host=$("$forge_tool" "$forge" hostname 2>/dev/null || true)
+    mapped_host=$("$forge_tool" "$forge.hostname" 2>/dev/null || true)
     if [ -n "$mapped_host" ] && [ "$mapped_host" != "$host" ]; then
       fatal_error FATAL_ERROR_BAD_ARG "forge=$forge maps to host=$mapped_host, got host=$host"
-    fi
-  fi
-  if [ -n "$host" ] && [ -x "$forge_tool" ]; then
-    mapped_cli=$("$forge_tool" "$host" cli 2>/dev/null || true)
-    if [ -n "$mapped_cli" ] && [ "$mapped_cli" != "$cli" ]; then
-      fatal_error FATAL_ERROR_BAD_ARG "host=$host maps to cli=$mapped_cli, got cli=$cli"
     fi
   fi
 }
 
 load_env_file
-
-# Conditional exports: tolerate a false test result from set -e here.
-set +e
-[ -n "${GH_TOKEN:-}" ] && export GH_TOKEN
-[ -n "${GITHUB_TOKEN:-}" ] && export GITHUB_TOKEN
-set -e
 
 [ $# -gt 0 ] || {
   print_usage
@@ -285,12 +263,6 @@ case $action in
   tools)
     print_tools
     exit 0
-    ;;
-esac
-
-case $action in
-  start_over|setup_wizard|ensure_setup|mint_token|shell)
-    [ -n "$host" ] || host=github.com
     ;;
 esac
 
