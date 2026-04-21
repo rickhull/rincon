@@ -50,6 +50,18 @@ list-open-prs *args:
 list-open-issues *args:
   rincon list_open forge=github cli=gh artifact=issue {{args}}
 
+setup-github-app:
+  rincon ensure_github_app
+
+gh-app-token repo="rickhull/envfile":
+  rincon mint_token repo='{{repo}}'
+
+check-all-app repo="rickhull/envfile":
+  GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon check_all forge=github cli=gh artifact=issue repo='{{repo}}'
+
+create-issue-app repo title body:
+  GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon create forge=github cli=gh artifact=issue repo='{{repo}}' title='{{title}}' body='{{body}}'
+
 [private]
 default:
   @just --list

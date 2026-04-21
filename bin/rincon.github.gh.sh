@@ -142,29 +142,72 @@ resolve_installation_id() {
 
 github_app() {
   host_display=${RINCON_HOST:-github.com}
+  reg_url="https://${host_display}/settings/apps/new"
   printf '%s\n' \
-    "Rincon GitHub App Install (manual bootstrap)" \
+    "Rincon GitHub App Setup" \
     "" \
-    "1. Register app (skip if you already have one)" \
-    "- GitHub -> Settings -> Developer settings -> GitHub Apps -> New GitHub App" \
-    "- Record the App ID" \
-    "- Generate and download a private key (.pem)" \
+    "  1. Register:  Create a GitHub App under your account -- produces an App ID and a private key (.pem)." \
+    "                ${reg_url}" \
+    "  2. Install:   Install the registered app on your account -- grants per-repo access and produces an installation ID." \
+    "                https://${host_display}/settings/apps" \
+    "  3. Save:      Write the App ID, installation ID, and .pem path to local config files under ${rincon_config_dir}" \
     "" \
-    "2. Install app on account/org" \
-    "- Install onto your target personal account or organization (host: ${host_display})" \
-    "- Choose repo scope: all repos or selected repos" \
-    "- Record installation ID if shown (or resolve later from repo)" \
+    "---" \
     "" \
-    "3. Write local install files under XDG config" \
-    "- github-app.pem -> ${rincon_config_dir}/github-app.pem" \
-    "- github-app.env -> ${appenv_file}" \
-    "-   format: envfile format=shell" \
-    "-   keys: RINCON_GH_APP_ID, RINCON_GH_INSTALLATION_ID (optional), RINCON_GH_APP_PEM_FILE" \
-    "- Run: bin/rincon ensure_github_app" \
+    "Registering a GitHub App creates the app definition: a named identity" \
+    "that belongs to your account and carries a set of permissions. GitHub" \
+    "assigns it an App ID, a stable numeric identifier. You also generate a" \
+    "private key (.pem) here -- this is the long-lived secret Rincon uses to" \
+    "sign JWTs at runtime. Guard it like an SSH key. It never expires until" \
+    "you rotate it." \
     "" \
-    "Notes" \
-    "- App registration gives App ID." \
-    "- App installation gives installation ID and repo access scope."
+    "Installing the app is a separate step. Installation is what actually" \
+    "grants the app access to resources: you pick an account (personal or org)" \
+    "and choose which repos are in scope. GitHub assigns an installation ID to" \
+    "each install. Rincon uses the installation ID to mint short-lived tokens" \
+    "(valid 1 hour) at runtime. You can install on multiple accounts" \
+    "independently; each gets its own installation ID." \
+    "" \
+    "Saving local config means placing two files under ${rincon_config_dir}:" \
+    "the .pem file and an env file with the App ID, .pem path, and" \
+    "installation ID. Run bin/rincon ensure_github_app to validate both files." \
+    "After that, bin/rincon mint_token exchanges the .pem for a live token" \
+    "and everything else follows." \
+    "" \
+    "---" \
+    "" \
+    "Step 1: Register" \
+    "  - Navigate to: ${reg_url}" \
+    "  - Name the app (e.g. rincon-<yourusername>). Homepage URL can be anything." \
+    "  - Uncheck 'Active' under Webhooks -- Rincon does not use them." \
+    "  - Set permissions:" \
+    "      Issues:        Read & Write" \
+    "      Pull requests: Read & Write" \
+    "      Metadata:      Read-only  (required by GitHub)" \
+    "  - 'Where can this GitHub App be installed?' -> 'Only on this account' is fine for personal use." \
+    "  - Click 'Create GitHub App'. Record the App ID shown at the top of the settings page." \
+    "  - Scroll to 'Private keys', click 'Generate a private key'. A .pem file will download." \
+    "  - Skip this step if you already have a suitable registered Rincon app." \
+    "" \
+    "Step 2: Install" \
+    "  - On the app settings page, click 'Install App' in the left sidebar." \
+    "  - Click 'Install' next to your personal account or target organization." \
+    "  - Choose 'All repositories' or select specific repos (e.g. just the target repo)." \
+    "  - After install, note the installation ID from the URL: .../installations/<ID>." \
+    "  - Or resolve it later: gh api /repos/OWNER/REPO/installation | jq .id" \
+    "" \
+    "Step 3: Save" \
+    "  - Move the downloaded .pem to: ${rincon_config_dir}/github-app.pem" \
+    "  - Set permissions: chmod 600 ${rincon_config_dir}/github-app.pem" \
+    "  - Write ${appenv_file} (mode 600):" \
+    "      RINCON_GH_APP_ID=<your App ID>" \
+    "      RINCON_GH_APP_PEM_FILE=${rincon_config_dir}/github-app.pem" \
+    "      RINCON_GH_INSTALLATION_ID=<your installation ID>  # optional but preferred" \
+    "  - Validate: bin/rincon ensure_github_app" \
+    "" \
+    "After setup:" \
+    "  bin/rincon mint_token repo=OWNER/REPO              # print a fresh installation token" \
+    "  bin/rincon check_all forge=github artifact=issue repo=OWNER/REPO  # full preflight"
 }
 
 ensure_github_app() {
@@ -428,6 +471,7 @@ check_label() {
   repo_arg=$(repo_selector)
   status=$(run_capture gh_label gh label list --repo "$repo_arg" --search "${RINCON_LABEL}" --json name,color,description,url)
   raw=$(read_capture_out gh_label)
+  [ -n "$raw" ] || raw='[]'
   err=$(read_capture_err gh_label)
   if [ "$status" -eq 0 ]; then
     jq -n \
