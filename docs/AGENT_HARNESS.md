@@ -1,167 +1,147 @@
-# Agent Harness for Rincon
+# Agent Harness
 
-## Problem Statement
+Rincon is a scheduler/dispatcher, not an LLM. It runs bounded agent tasks on a
+timed basis with authenticated forge access, scoped execution, and auditable
+output.
 
-Rincon is a scheduler/dispatcher, not an LLM itself. It needs a reliable
-way to run an agent on a timed basis with authenticated forge access,
-bounded scope, and auditable output.
-
-The core harness contract:
+## Harness contract
 
 1. wake up on schedule (`systemd --user`)
 2. establish execution context (repo, `PATH`, `XDG_*`, config)
-3. establish forge auth (`GH_TOKEN` via `bin/rincon mint_token`)
+3. establish forge auth (`GH_TOKEN` via `rincon mint_token`)
 4. run one bounded agent task non-interactively
-5. capture output and exit with a clear status code
+5. emit structured outcome (JSON to stdout, outcome file to disk)
 
-## What a Good Harness Looks Like for Rincon
+## Harness properties
 
 - **Headless-first**: no TTY or UI assumptions; takes a prompt and exits
 - **Deterministic**: explicit inputs, explicit timeout, no hidden state
 - **Least privilege**: scoped token, minimal filesystem/network scope
-- **Auditable**: structured logs, clear success/failure exit codes
-- **Composable**: Rincon owns routing and auth; the harness is swappable
+- **Auditable**: structured JSON output, clear success/failure exit codes
+- **Composable**: Rincon owns routing and auth; the agent backend is swappable
 
 Architecture:
 
 ```
-systemd timer -> bin/rincon-run wrapper -> harness CLI
+systemd timer -> rincon run -> lib/harness.sh -> agent backend
 ```
 
-The wrapper prepares env/auth, invokes one harness action, and stores
-output in journald or a log file.
+`rincon run` prepares env/auth, invokes one harness action, and emits a
+structured JSON outcome. Output is captured by journald or a log file.
 
-## Harness Tiers
+## Agent backends
 
-### Tier 1 — Primary harness candidates
+The harness dispatches to agent backends by name via the `harness=` parameter.
+Each backend implements two operations:
 
-These support true non-interactive invocation, preconfigurable approval
-modes, and bounded single-action execution:
+- **check** — probe whether the backend is available and responsive
+- **run** — execute a bounded task given prompt, repo, model, sandbox, timeout
 
-- **Codex CLI** (`codex exec`) — strongest match for batch worker semantics
-- **Gemini CLI** (`-p/--prompt`) — viable; requires hard timeout and watchdog
-- **opencode** (`opencode run`) — promising; pilot before standardizing
+### Codex CLI (`codex exec`)
 
-### Tier 2 — Patch sidecar
+Primary harness. Supports true non-interactive invocation, preconfigurable
+approval modes, and bounded single-action execution.
 
-- **aider** (`--message`) — excellent for targeted file-edit jobs; not a
-  general harness
-
-### Tier 3 — Transform/utility layer
-
-- **Simon Willison's `llm`** — strong for deterministic prompt-in/text-out
-  steps (summaries, drafts, classification); not a repo-editing harness
-
-### Tier 4 — Autonomous runtime (deferred)
-
-- **Pi (OpenClaw)** — a session-based embedded agent runtime, not a CLI
-  harness; relevant only if Rincon evolves into a control plane over a
-  stateful agent platform; not the right shape for one-shot timer jobs
-
-### Deferred milestone
-
-- **Claude-compatible backend** — a major compatibility target once the
-  harness contract is stable; broadens deployable agent backends
-
-## Key Requirements for Any Harness
-
-A harness fails for Rincon if it violates any of these:
-
-1. **Job semantics**: one invocation, one work item, one result, exit.
-   Anything requiring a sticky session or human "continue?" is wrong.
-
-2. **Preconfigured approvals**: a timer cannot click "yes." Approval must
-   be set in advance or the task must be read-only.
-
-3. **Scoped workspace**: hand the harness a repo root or disposable
-   worktree, not an open-ended filesystem.
-
-4. **Boring failure modes**: the scheduler must be able to distinguish
-   success, no-op, retryable failure, permanent failure, and timeout.
-   A harness that hangs silently makes Rincon untrustworthy.
-
-## Rincon Worker Contract (target)
-
-```
-rincon-run \
-  --repo /path/to/repo \
-  --work-item-id 123 \
-  --mode update-artifact \
-  --target docs/FOO.md \
-  --harness codex \
-  --timeout 900
+```sh
+rincon run check harness=codex
+rincon run repo=OWNER/REPO task=task_cwd_list.txt harness=codex
 ```
 
-Expected output shape:
-
-```json
-{
-  "status": "success|noop|retryable_failure|permanent_failure|timeout",
-  "artifact_paths": ["docs/FOO.md"],
-  "changed_files": ["docs/FOO.md"],
-  "summary": "...",
-  "exit_code": 0
-}
-```
-
-Rincon owns the semantics; the harness adapter maps into them.
-
-## Codex CLI Reference
-
-Codex CLI (`codex exec`) is the primary harness. Version 0.121.0, installed at
-`/home/rwh/.local/bin/codex`.
-
-### Invocation pattern
+Invocation pattern:
 
 ```sh
 GH_TOKEN=<token> \
 timeout <seconds> \
 codex exec "<prompt>" \
   -C <repo-path> \
-  -a never \
-  -s workspace-write \
+  -c 'ask_for_approval="never"' \
+  -s <sandbox> \
   --ephemeral \
   -o <output-file>
 ```
 
-### Key flags
+Key flags:
 
 | Flag | Value | Purpose |
 |---|---|---|
-| `-C, --cd` | repo path | Scoped working directory |
-| `-a, --ask-for-approval` | `never` | No interactive prompts (timer-safe) |
-| `-s, --sandbox` | `workspace-write` | Read-only network; write within repo only |
+| `-C` | repo path | Scoped working directory |
+| `-c ask_for_approval` | `never` | No interactive prompts (timer-safe) |
+| `-s` | `workspace-write` | Read-only network; write within repo only |
 | `--ephemeral` | — | No persisted session files |
-| `-o, --output-last-message` | file path | Captures final agent message |
-| `--json` | — | JSONL event stream on stdout (for richer capture) |
-| `-m, --model` | model name | Override model |
-| `--add-dir` | path | Additional writable directories |
+| `-o` | file path | Captures final agent message |
+| `--json` | — | JSONL event stream on stdout |
+| `-m` | model name | Override model |
 
-### Approval policies
-
-| Policy | Meaning |
-|---|---|
-| `never` | All tool calls auto-approved (use with `workspace-write` or `read-only`) |
-| `on-failure` | Approve only on error recovery |
-| `on-request` | Agent asks when uncertain |
-| `untrusted` | Approve everything (interactive only) |
-
-### Sandbox modes
+Sandbox modes:
 
 | Mode | Meaning |
 |---|---|
 | `read-only` | No writes anywhere |
 | `workspace-write` | Writes within working dir only |
-| `danger-full-access` | Unrestricted (not for Rincon) |
+| `danger-full-access` | Unrestricted (dev mode only) |
 
-### Auth
+### Aider (`aider --message`)
 
-`GH_TOKEN` is passed via environment — codex inherits the calling process env.
-Rincon mints the token with `bin/rincon mint_token` before invoking codex.
+Patch sidecar for targeted file-edit jobs. Viable as a bounded worker for
+single-file or small-scope edits.
 
-## Build Order
+```sh
+rincon run check harness=aider
+rincon run repo=OWNER/REPO task=task_cwd_list.txt harness=aider
+```
 
-1. Phase 1: thin shell harness contract + `bin/rincon` commands + auth ✓
-2. Phase 2: pilot Codex CLI as primary harness (`bin/rincon-run`) ← current
-3. Phase 3: add opencode backend after proving unattended repo-edit cases
-4. Phase 4: Claude-compatible backend as milestone compatibility target
+Aider gives intelligent local editing; Rincon decides when to run, what context
+to provide, and what to do with the result. They compose cleanly because they
+are orthogonal: Aider is a pure function with side effects on a repo, not a
+framework or platform.
+
+### Backend selection criteria
+
+A backend fails for Rincon if it violates any of these:
+
+1. **Job semantics**: one invocation, one work item, one result, exit.
+2. **Preconfigured approvals**: a timer cannot click "yes."
+3. **Scoped workspace**: the backend receives a repo root or worktree, not
+   open-ended filesystem access.
+4. **Boring failure modes**: Rincon must distinguish success, no-op, retryable
+   failure, permanent failure, and timeout.
+
+## Execution modes
+
+Controlled by `mode=` parameter:
+
+| Mode | Sandbox | Capture |
+|---|---|---|
+| `dev` | `danger-full-access` | JSON log + output file |
+| `run` | `workspace-write` | output file only |
+| `research` | `workspace-write` | output file only |
+
+## Outcome shape
+
+Every harness run emits JSON to stdout:
+
+```json
+{
+  "status": "success|timeout|retryable_failure",
+  "work_item_id": "optional identifier",
+  "harness": "codex|aider",
+  "model": "...",
+  "mode": "dev|run|research",
+  "repo": "OWNER/REPO",
+  "task": "task file name",
+  "summary": "agent output",
+  "exit_code": 0
+}
+```
+
+## Prompt composition
+
+Prompts are composed from files under `share/prompts/`:
+
+```
+share/prompts/preamble.txt  — system context, always prepended
+share/prompts/<task>.txt    — task-specific prompt, selected by task= param
+```
+
+`run_task` concatenates preamble + task file into the full prompt passed to
+the agent backend.

@@ -79,7 +79,7 @@ params.
 
 ## Setup Wizard
 
-Run `bin/rincon setup_wizard` (or `bin/rincon start_over` to clear existing state first).
+Run `rincon auth setup` (or `rincon auth start_over` to clear existing state first).
 The wizard is resume-safe: each value is written to `rincon.config` immediately via
 `accum()`, so an interrupted run can be continued.
 
@@ -101,7 +101,7 @@ The wizard steps:
 
 ### Validation
 
-`bin/rincon ensure_setup` validates the setup without re-running the wizard:
+`rincon auth ensure` validates the setup without re-running the wizard:
 
 - Config file exists and is readable
 - `RINCON_GH_CLIENT_ID` is non-empty
@@ -109,7 +109,7 @@ The wizard steps:
 - `rincon.pem` exists and is readable
 - Both files are chmod 600
 
-If the config file is missing, `ensure_setup` launches `setup_wizard` automatically.
+If the config file is missing, `auth ensure` launches the wizard automatically.
 
 ## Credentials
 
@@ -244,37 +244,43 @@ Every created artifact receives:
 
 ### Dry run
 
-All create and comment operations support `RINCON_DRY_RUN=1` (or `dry_run=1` on the
-CLI). When set, the operation prints a JSON description of what would happen with no
-side effects.
+All create and comment operations support `dry_run=1`. When set, the operation prints
+a JSON description of what would happen with no side effects.
 
 ### Commands
 
 ```sh
 # Setup
-bin/rincon setup_wizard            # guided interactive setup
-bin/rincon start_over              # clear config/pem/token cache, rerun wizard
-bin/rincon ensure_setup            # validate config, run wizard if incomplete
+rincon auth setup                     # guided interactive setup
+rincon auth start_over                # clear config/pem/token cache, rerun wizard
+rincon auth ensure                    # validate config, run wizard if incomplete
 
 # Auth
-bin/rincon mint_token forge=github           # mint (or return cached) token; prints to stdout
-bin/rincon verify forge=github               # verify gh auth works
-bin/rincon shell forge=github                # spawn subshell with GH_TOKEN set
+rincon auth token forge=github        # mint (or return cached) token; prints to stdout
+rincon verify forge=github            # verify gh auth works
+rincon shell forge=github             # spawn subshell with GH_TOKEN set
 
 # Operations
-bin/rincon list_repos forge=github
-bin/rincon list_open forge=github repo=OWNER/REPO
-bin/rincon create forge=github repo=OWNER/REPO artifact=issue title="..." body="..."
-bin/rincon create forge=github repo=OWNER/REPO artifact=pull_request \
+rincon list_repos forge=github
+rincon list forge=github repo=OWNER/REPO
+rincon create forge=github repo=OWNER/REPO artifact=issue title="..." body="..."
+rincon create forge=github repo=OWNER/REPO artifact=pull_request \
     title="..." body="..." head_branch=my-branch
-bin/rincon comment forge=github repo=OWNER/REPO artifact=issue number=42 \
+rincon comment forge=github repo=OWNER/REPO artifact=issue id=42 \
     comment_body="..."
 
+# Verification
+rincon verify auth forge=github
+rincon verify repo forge=github repo=OWNER/REPO
+rincon verify all forge=github repo=OWNER/REPO
+
 # Diagnostics
-bin/rincon diagnostics             # local path/tool checks, no auth required
-bin/rincon check_auth forge=github
-bin/rincon check_repo forge=github repo=OWNER/REPO
-bin/rincon check_all forge=github repo=OWNER/REPO
+rincon diagnostics                    # local path/tool checks, no auth required
+rincon tools                          # check for required CLI tools
+
+# Harness
+rincon run check                      # probe agent harness availability
+rincon run repo=OWNER/REPO task=task_cwd_list.txt
 ```
 
 ## References
@@ -290,7 +296,3 @@ bin/rincon check_all forge=github repo=OWNER/REPO
 - [Generating a JWT for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)
 - [Generating an installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
 - [Managing private keys](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps)
-
-### Other
-
-- [TERMINOLOGY.md](TERMINOLOGY.md) — Rincon terminology

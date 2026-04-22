@@ -78,30 +78,27 @@ Examples:
 - `glab`
 - `tea`
 
-Rincon’s prototype targets major CLIs first. The internal adapter is the
+Rincon's prototype targets major CLIs first. The internal adapter is the
 implementation for a resolved `(forge, cli)` pair.
 
-## Status Actions
+## Verification Actions
 
-Rincon exposes machine-readable diagnostic actions that report environment,
+Rincon exposes machine-readable verification actions that report environment,
 auth, and target-repository state.
 
-Examples:
+- `verify_auth` — auth and token status
+- `verify_git` — local git repo state
+- `verify_repo` — remote repo accessibility
+- `verify_label` — label existence on repo
+- `verify_all` — aggregate preflight check
 
-- `status`
-- `check_auth`
-- `check_git`
-- `check_repo`
-- `check_label`
-- `check_all`
-
-`check_all` is the broad preflight action. It aggregates the obvious checks
-for the current `(forge, host, cli)` selection into one JSON object.
+`verify_all` is the broad preflight action. It aggregates all checks for the
+current `(forge, host, cli)` selection into one JSON object.
 
 ## Label
 
-A `label` is a public Rincon tag attached using native forge or CLI
-features when available.
+A `label` is a public Rincon tag attached using native forge or CLI features
+when available.
 
 Examples:
 
@@ -129,6 +126,21 @@ Markers are the fallback when:
 - labels are unreliable
 - Rincon needs a second identification signal beyond a public label
 
+## Artifact
+
+An `artifact` is a forge-native object Rincon operates on:
+
+- `pull_request` — a merge request (GitHub PR, GitLab MR, etc.)
+- `issue` — a tracking item
+
+Operations on artifacts: `create`, `list`, `read`, `update`, `comment`,
+`label`, `close`, `reopen`.
+
+## Harness
+
+The `harness` is the bounded agent execution subsystem. It composes prompts,
+invokes an agent backend (codex, aider, etc.), and produces structured outcomes.
+
 ## Current Policy
 
 Current default mappings are:
@@ -143,6 +155,3 @@ For GitHub via `gh`, Rincon currently uses:
 
 - `label` as the primary public tag, defaulting to `rincon`
 - `marker` as a hidden HTML comment appended to the body
-
-This keeps the visible surface simple while giving Rincon a second,
-less obtrusive ownership signal.
