@@ -73,6 +73,17 @@ check-all-app repo="rickhull/envfile":
 create-issue-app repo title body:
   GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon create forge=github cli=gh artifact=issue repo='{{repo}}' title='{{title}}' body='{{body}}'
 
+harness-check:
+  @command -v codex >/dev/null 2>&1 && printf 'codex: %s\n' "$(command -v codex)" || printf 'codex: not found\n'
+  @command -v timeout >/dev/null 2>&1 && printf 'timeout: %s\n' "$(command -v timeout)" || printf 'timeout: not found\n'
+  rincon verify forge=github
+
+harness-run repo="rickhull/envfile" task="task_cwd_list.txt" mode="dev":
+  rincon-run run \
+    repo={{repo}} \
+    task={{task}} \
+    mode={{mode}}
+
 [private]
 default:
   @just --list

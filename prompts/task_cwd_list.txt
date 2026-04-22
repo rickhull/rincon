@@ -1,0 +1,1 @@
+Your task is to print the current working directory along with a list of the files within. The task may seem trivial, but in this context, a trivial task has real significance.

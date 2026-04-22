@@ -106,9 +106,62 @@ Expected output shape:
 
 Rincon owns the semantics; the harness adapter maps into them.
 
+## Codex CLI Reference
+
+Codex CLI (`codex exec`) is the primary harness. Version 0.121.0, installed at
+`/home/rwh/.local/bin/codex`.
+
+### Invocation pattern
+
+```sh
+GH_TOKEN=<token> \
+timeout <seconds> \
+codex exec "<prompt>" \
+  -C <repo-path> \
+  -a never \
+  -s workspace-write \
+  --ephemeral \
+  -o <output-file>
+```
+
+### Key flags
+
+| Flag | Value | Purpose |
+|---|---|---|
+| `-C, --cd` | repo path | Scoped working directory |
+| `-a, --ask-for-approval` | `never` | No interactive prompts (timer-safe) |
+| `-s, --sandbox` | `workspace-write` | Read-only network; write within repo only |
+| `--ephemeral` | — | No persisted session files |
+| `-o, --output-last-message` | file path | Captures final agent message |
+| `--json` | — | JSONL event stream on stdout (for richer capture) |
+| `-m, --model` | model name | Override model |
+| `--add-dir` | path | Additional writable directories |
+
+### Approval policies
+
+| Policy | Meaning |
+|---|---|
+| `never` | All tool calls auto-approved (use with `workspace-write` or `read-only`) |
+| `on-failure` | Approve only on error recovery |
+| `on-request` | Agent asks when uncertain |
+| `untrusted` | Approve everything (interactive only) |
+
+### Sandbox modes
+
+| Mode | Meaning |
+|---|---|
+| `read-only` | No writes anywhere |
+| `workspace-write` | Writes within working dir only |
+| `danger-full-access` | Unrestricted (not for Rincon) |
+
+### Auth
+
+`GH_TOKEN` is passed via environment — codex inherits the calling process env.
+Rincon mints the token with `bin/rincon mint_token` before invoking codex.
+
 ## Build Order
 
-1. Phase 1: thin shell harness contract + `bin/rincon` commands + auth
-2. Phase 2: pilot Codex CLI and Gemini CLI as primary harnesses
+1. Phase 1: thin shell harness contract + `bin/rincon` commands + auth ✓
+2. Phase 2: pilot Codex CLI as primary harness (`bin/rincon-run`) ← current
 3. Phase 3: add opencode backend after proving unattended repo-edit cases
 4. Phase 4: Claude-compatible backend as milestone compatibility target

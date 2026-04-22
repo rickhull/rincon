@@ -1,0 +1,190 @@
+#!/bin/sh
+# rincon-run — harness wrapper for bounded agent execution
+# usage: rincon-run <action> [key=value ...]
+# Config via RINCON_RUN_* env vars; key=value args override.
+
+set -eu
+
+script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+repo_root=$(CDPATH='' cd "$script_dir/.." && pwd)
+prompts_dir="$repo_root/prompts"
+
+fatal_error() {
+  code=$1
+  shift
+  printf '%s: %s: %s\n' "$0" "$code" "$*" >&2
+  exit 1
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || fatal_error FATAL_ERROR_UNAVAILABLE "tool=$1"
+}
+
+print_usage() {
+  cat <<EOF
+usage: bin/rincon-run <action> [key=value ...]
+
+actions:
+  run       run a bounded agent task
+
+key=value parameters (RINCON_RUN_* env vars set defaults):
+  repo=OWNER/REPO     required: target repository
+  task=FILE           task prompt file under prompts/  (RINCON_RUN_TASK,    default: task_cwd_list.txt)
+  model=NAME          model to use                     (RINCON_RUN_MODEL,   default: gpt-5.4-mini)
+  mode=NAME           execution mode                   (RINCON_RUN_MODE,    default: dev)
+                        dev      — danger-full-access, JSONL log captured
+                        run      — workspace-write + forge domains only
+                        research — workspace-write + forge + web domains
+  harness=NAME        agent harness                    (RINCON_RUN_HARNESS, default: codex)
+  timeout=SECONDS     hard timeout                     (RINCON_RUN_TIMEOUT, default: 900)
+  work_item_id=ID     optional work item identifier
+  repo_path=PATH      local repo path                  (default: current directory)
+EOF
+}
+
+# Defaults: env vars first, then overridden by key=value args below
+repo=${RINCON_RUN_REPO:-}
+task=${RINCON_RUN_TASK:-task_cwd_list.txt}
+model=${RINCON_RUN_MODEL:-gpt-5.4-mini}
+mode=${RINCON_RUN_MODE:-dev}
+harness=${RINCON_RUN_HARNESS:-codex}
+timeout_sec=${RINCON_RUN_TIMEOUT:-900}
+work_item_id=${RINCON_RUN_WORK_ITEM_ID:-}
+repo_path=${RINCON_RUN_REPO_PATH:-}
+
+[ $# -gt 0 ] || { print_usage; exit 0; }
+
+action=$1
+shift
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    repo=*)         repo=${1#repo=} ;;
+    task=*)         task=${1#task=} ;;
+    model=*)        model=${1#model=} ;;
+    mode=*)         mode=${1#mode=} ;;
+    harness=*)      harness=${1#harness=} ;;
+    timeout=*)      timeout_sec=${1#timeout=} ;;
+    work_item_id=*) work_item_id=${1#work_item_id=} ;;
+    repo_path=*)    repo_path=${1#repo_path=} ;;
+    *) fatal_error FATAL_ERROR_BAD_ARG "$1" ;;
+  esac
+  shift
+done
+
+case $action in
+  run) ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
+esac
+
+[ -n "$repo" ] || fatal_error FATAL_ERROR_MISSING "repo=OWNER/REPO"
+
+# Resolve task file
+task_file="$prompts_dir/$task"
+[ -f "$task_file" ] || fatal_error FATAL_ERROR_NOT_FOUND "task=$task_file"
+
+# Compose full prompt: preamble + task
+preamble_file="$prompts_dir/preamble.txt"
+[ -f "$preamble_file" ] || fatal_error FATAL_ERROR_NOT_FOUND "preamble=$preamble_file"
+full_prompt=$(cat "$preamble_file" "$task_file")
+
+[ -n "$repo_path" ] || repo_path=$(pwd)
+[ -d "$repo_path" ] || fatal_error FATAL_ERROR_NOT_FOUND "repo_path=$repo_path"
+
+# Resolve sandbox and logging from mode
+case $mode in
+  dev)
+    sandbox=danger-full-access
+    capture_json=1
+    ;;
+  run)
+    sandbox=workspace-write
+    capture_json=0
+    ;;
+  research)
+    sandbox=workspace-write
+    capture_json=0
+    ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "mode=$mode" ;;
+esac
+
+GH_TOKEN=$("$script_dir/rincon" mint_token forge=github repo="$repo") \
+  || fatal_error FATAL_ERROR_BAD_RESPONSE "mint_token failed for repo=$repo"
+export GH_TOKEN
+
+tmp_out=$(mktemp)
+tmp_json=$(mktemp)
+trap 'rm -f "$tmp_out" "$tmp_json"' EXIT INT TERM
+
+exit_code=0
+timed_out=0
+
+case $harness in
+  codex)
+    need_cmd codex
+    need_cmd timeout
+    if [ "$capture_json" -eq 1 ]; then
+      timeout "$timeout_sec" \
+        codex exec "$full_prompt" \
+          -C "$repo_path" \
+          -m "$model" \
+          -c 'ask_for_approval="never"' \
+          -s "$sandbox" \
+          --ephemeral \
+          --json \
+          -o "$tmp_out" \
+          >"$tmp_json" 2>&1 \
+        || {
+          exit_code=$?
+          [ "$exit_code" -eq 124 ] && timed_out=1
+        }
+    else
+      timeout "$timeout_sec" \
+        codex exec "$full_prompt" \
+          -C "$repo_path" \
+          -m "$model" \
+          -c 'ask_for_approval="never"' \
+          -s "$sandbox" \
+          --ephemeral \
+          -o "$tmp_out" \
+        || {
+          exit_code=$?
+          [ "$exit_code" -eq 124 ] && timed_out=1
+        }
+    fi
+    ;;
+  *) fatal_error FATAL_ERROR_UNSUPPORTED "harness=$harness" ;;
+esac
+
+summary=
+[ -f "$tmp_out" ] && summary=$(cat "$tmp_out") || true
+
+if [ "$timed_out" -eq 1 ]; then
+  status=timeout
+elif [ "$exit_code" -eq 0 ]; then
+  status=success
+else
+  status=retryable_failure
+fi
+
+jq -n \
+  --arg status "$status" \
+  --arg work_item_id "${work_item_id:-}" \
+  --arg harness "$harness" \
+  --arg model "$model" \
+  --arg mode "$mode" \
+  --arg repo "$repo" \
+  --arg task "$task" \
+  --arg summary "$summary" \
+  --argjson exit_code "$exit_code" \
+  '{
+    status: $status,
+    work_item_id: $work_item_id,
+    harness: $harness,
+    model: $model,
+    mode: $mode,
+    repo: $repo,
+    task: $task,
+    summary: $summary,
+    exit_code: $exit_code
+  }'
