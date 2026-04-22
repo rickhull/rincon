@@ -13,10 +13,19 @@ base_branch=${RINCON_BASE_BRANCH:-main}
 head_branch=${RINCON_HEAD_BRANCH:-}
 state=${RINCON_STATE:-open}
 limit=${RINCON_LIMIT:-20}
-number=${RINCON_NUMBER:-}
+id=${RINCON_ID:-}
 dry_run=${RINCON_DRY_RUN:-0}
 label=${RINCON_LABEL:-rincon}
 marker=${RINCON_MARKER:-}
+
+# Harness parameters
+task=${RINCON_RUN_TASK:-task_cwd_list.txt}
+model=${RINCON_RUN_MODEL:-gpt-5.4-mini}
+mode=${RINCON_RUN_MODE:-dev}
+harness=${RINCON_RUN_HARNESS:-codex}
+timeout_sec=${RINCON_RUN_TIMEOUT:-900}
+work_item_id=${RINCON_RUN_WORK_ITEM_ID:-}
+repo_path=${RINCON_RUN_REPO_PATH:-}
 
 print_usage() {
   cat <<EOF
@@ -35,14 +44,15 @@ namespaced commands:
   auth verify                      verify (route selector required)
   auth start_over                  start_over
   verify adapter                   verify (route selector required)
-  verify auth                      check_auth
-  verify git                       check_git
-  verify repo                      check_repo
-  verify label                     check_label
-  verify all                       check_all
-  run ...                          delegate to rincon-run
+  verify auth                      verify_auth
+  verify git                       verify_git
+  verify repo                      verify_repo
+  verify label                     verify_label
+  verify all                       verify_all
+  run ...                          run a bounded agent task
+  run check                        probe the agent harness backend
 
-flat actions (still supported):
+flat actions:
   no-arg local checks:
     tools                           # required args: none
     diagnostics                     # required args: none
@@ -57,17 +67,34 @@ flat actions (still supported):
 
   operations:
     list_repos                      # required args: route selector (repos accessible to this app installation)
-    list_open                       # required args: route selector + repo=...
+    list                            # required args: route selector + repo=...
     create                          # required args: route selector + repo=... + title=... + body=...
                                     # pull_request also requires: head_branch=...
-    comment                         # required args: route selector + repo=... + number=... + comment_body=...
+    comment                         # required args: route selector + repo=... + id=... + comment_body=...
 
-  deeper checks:
-    check_auth                      # required args: route selector
-    check_git                       # required args: route selector
-    check_repo                      # required args: route selector (+ repo=... for meaningful result)
-    check_label                     # required args: route selector (+ repo=... for meaningful result)
-    check_all                       # required args: route selector (+ repo=... for full checks)
+  verification:
+    verify_auth                     # required args: route selector
+    verify_git                      # required args: route selector
+    verify_repo                     # required args: route selector (+ repo=... for meaningful result)
+    verify_label                    # required args: route selector (+ repo=... for meaningful result)
+    verify_all                      # required args: route selector (+ repo=... for full checks)
+
+  harness actions:
+    run                             # run a bounded agent task
+    run check                       # probe the agent harness backend
+
+  harness key=value parameters (RINCON_RUN_* env vars set defaults):
+    repo=OWNER/REPO     required for run
+    task=FILE           task prompt file  (default: task_cwd_list.txt)
+    model=NAME          model to use      (default: gpt-5.4-mini)
+    mode=NAME           execution mode    (default: dev)
+                            dev      — danger-full-access, JSONL log captured
+                            run      — workspace-write + forge domains only
+                            research — workspace-write + forge + web domains
+    harness=NAME        agent harness     (default: codex)
+    timeout=SECONDS     hard timeout      (default: 900)
+    work_item_id=ID     optional work item identifier
+    repo_path=PATH      local repo path   (default: current directory)
 EOF
 }
 
@@ -86,10 +113,17 @@ parse_args() {
       head_branch=*) head_branch=${1#head_branch=} ;;
       state=*) state=${1#state=} ;;
       limit=*) limit=${1#limit=} ;;
-      number=*) number=${1#number=} ;;
+      id=*) id=${1#id=} ;;
       dry_run=*) dry_run=${1#dry_run=} ;;
       label=*) label=${1#label=} ;;
       marker=*) marker=${1#marker=} ;;
+      task=*) task=${1#task=} ;;
+      model=*) model=${1#model=} ;;
+      mode=*) mode=${1#mode=} ;;
+      harness=*) harness=${1#harness=} ;;
+      timeout=*) timeout_sec=${1#timeout=} ;;
+      work_item_id=*) work_item_id=${1#work_item_id=} ;;
+      repo_path=*) repo_path=${1#repo_path=} ;;
       [A-Za-z_][A-Za-z0-9_]*=*)
         fatal_error FATAL_ERROR_BAD_ARG "setting=$1"
         ;;

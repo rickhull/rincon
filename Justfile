@@ -42,10 +42,10 @@ install-tea:
   @printf '%s\n' '{{tea_path}}'
 
 check-auth:
-  rincon check_auth forge=github cli=gh artifact=issue
+  rincon verify_auth forge=github cli=gh artifact=issue
 
 check-all repo="OWNER/REPO":
-  rincon check_all forge=github cli=gh artifact=issue repo='{{repo}}'
+  rincon verify_all forge=github cli=gh artifact=issue repo='{{repo}}'
 
 dry-run-pr repo title body base_branch="main" head_branch="rincon/test":
   rincon create forge=github cli=gh artifact=pull_request dry_run=1 repo='{{repo}}' base_branch='{{base_branch}}' head_branch='{{head_branch}}' title='{{title}}' body='{{body}}'
@@ -54,10 +54,10 @@ dry-run-issue repo title body:
   rincon create forge=github cli=gh artifact=issue dry_run=1 repo='{{repo}}' title='{{title}}' body='{{body}}'
 
 list-open-prs *args:
-  rincon list_open forge=github cli=gh artifact=pull_request {{args}}
+  rincon list forge=github cli=gh artifact=pull_request {{args}}
 
 list-open-issues *args:
-  rincon list_open forge=github cli=gh artifact=issue {{args}}
+  rincon list forge=github cli=gh artifact=issue {{args}}
 
 setup-github-app:
   rincon setup forge=github cli=gh
@@ -69,7 +69,7 @@ gh-app-token repo="rickhull/envfile":
   rincon mint_token repo='{{repo}}'
 
 check-all-app repo="rickhull/envfile":
-  GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon check_all forge=github cli=gh artifact=issue repo='{{repo}}'
+  GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon verify_all forge=github cli=gh artifact=issue repo='{{repo}}'
 
 create-issue-app repo title body:
   GH_TOKEN=$(rincon mint_token repo='{{repo}}') rincon create forge=github cli=gh artifact=issue repo='{{repo}}' title='{{title}}' body='{{body}}'
@@ -80,10 +80,26 @@ harness-check:
   rincon verify forge=github
 
 harness-run repo="rickhull/envfile" task="task_cwd_list.txt" mode="dev":
-  rincon-run run \
+  rincon run \
     repo={{repo}} \
     task={{task}} \
     mode={{mode}}
+
+install_dir := env_var("HOME") + "/.local/lib/rincon"
+
+install:
+  @printf 'Installing to %s\n' '{{install_dir}}'
+  rsync -a --exclude='.git' '{{justfile_directory()}}/' '{{install_dir}}/'
+  @mkdir -p '{{user_bin_dir}}'
+  @printf '#!/bin/sh\nRINCON_ROOT="${RINCON_ROOT:-$HOME/.local/lib/rincon}"\nexport RINCON_ROOT\nexec "$$RINCON_ROOT/bin/rincon" "$$@"\n' > '{{user_bin_dir}}/rincon'
+  @printf '#!/bin/sh\nRINCON_ROOT="${RINCON_ROOT:-$HOME/.local/lib/rincon}"\nexport RINCON_ROOT\nexec "$$RINCON_ROOT/bin/forge" "$$@"\n' > '{{user_bin_dir}}/forge'
+  @chmod +x '{{user_bin_dir}}/rincon' '{{user_bin_dir}}/forge'
+  @printf 'Done. Wrappers at %s/rincon and %s/forge\n' '{{user_bin_dir}}' '{{user_bin_dir}}'
+
+uninstall:
+  rm -f '{{user_bin_dir}}/rincon' '{{user_bin_dir}}/forge'
+  rm -rf '{{install_dir}}'
+  @printf 'Uninstalled.\n'
 
 [private]
 default:

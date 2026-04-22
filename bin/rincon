@@ -16,6 +16,16 @@ RINCON_ROOT="${RINCON_ROOT:-$(CDPATH='' cd "$(dirname "$0")/.." && pwd)}"
 . "$RINCON_ROOT/lib/dispatch.sh"
 # shellcheck source=/dev/null
 . "$RINCON_ROOT/lib/cli.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/harness.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/forge_meta.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/common.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/create.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/capture.sh"
 
 home_dir=${HOME:-}
 xdg_config_home=${XDG_CONFIG_HOME:-${home_dir}/.config}
@@ -74,7 +84,12 @@ case "$action" in
     fi
     ;;
   run)
-    action=run
+    if [ $# -gt 0 ] && [ "${1%%=*}" = check ]; then
+      shift
+      action=run_check
+    else
+      action=run
+    fi
     ;;
 esac
 
@@ -83,11 +98,15 @@ parse_args "$@"
 is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
 case $action in
-  run|diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|check_auth|check_repo|check_label|check_git|check_all|list_repos|list_open|create|comment|shell) ;;
+  run|run_check|diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|verify_auth|verify_repo|verify_label|verify_git|verify_all|list_repos|list|create|comment|shell) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
 case $action in
+  run_check)
+    run_check
+    exit 0
+    ;;
   diagnostics)
     print_diagnostics
     exit 0
@@ -98,9 +117,11 @@ case $action in
     ;;
 esac
 
-# Handle "run" by delegating to rincon-run
+# Harness run: default forge to github if not specified
 if [ "$action" = run ]; then
-  exec "$RINCON_ROOT/bin/rincon-run" "$@"
+  forge=${forge:-github}
+  cli=${cli:-gh}
+  host=${host:-github.com}
 fi
 
 resolve_defaults
@@ -127,12 +148,12 @@ RINCON_FORGE=$forge        RINCON_HOST=$host              RINCON_CLI=$cli
 RINCON_ARTIFACT=$artifact  RINCON_ACTION=$action          RINCON_REPO=$repo
 RINCON_TITLE=$title        RINCON_BODY=$body              RINCON_COMMENT_BODY=$comment_body
 RINCON_BASE_BRANCH=$base_branch  RINCON_HEAD_BRANCH=$head_branch
-RINCON_STATE=$state        RINCON_LIMIT=$limit            RINCON_NUMBER=$number
+RINCON_STATE=$state        RINCON_LIMIT=$limit            RINCON_ID=$id
 RINCON_DRY_RUN=$dry_run    RINCON_LABEL=$label            RINCON_MARKER=$marker
 export RINCON_FORGE RINCON_HOST RINCON_CLI RINCON_ARTIFACT RINCON_ACTION \
        RINCON_REPO RINCON_TITLE RINCON_BODY RINCON_COMMENT_BODY \
        RINCON_BASE_BRANCH RINCON_HEAD_BRANCH RINCON_STATE RINCON_LIMIT \
-       RINCON_NUMBER RINCON_DRY_RUN RINCON_LABEL RINCON_MARKER
+       RINCON_ID RINCON_DRY_RUN RINCON_LABEL RINCON_MARKER
 
 # shell: mint (or reuse cached) token, spawn a subshell with GH_TOKEN exported
 if [ "$action" = shell ]; then
@@ -170,5 +191,11 @@ pem_file_default=${rincon_config_dir}/rincon.pem
 . "$RINCON_ROOT/lib/auth/setup.sh"
 # shellcheck source=/dev/null
 . "$adapter_module"
+
+# Harness run: dispatch after auth/adapter sourcing
+if [ "$action" = run ]; then
+  run_task
+  exit 0
+fi
 
 adapter_dispatch "$action"

@@ -20,6 +20,14 @@ pem_file_default=${rincon_config_dir}/rincon.pem
 # shellcheck source=/dev/null
 . "$RINCON_ROOT/lib/output.sh"
 # shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/diagnostics.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/common.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/create.sh"
+# shellcheck source=/dev/null
+. "$RINCON_ROOT/lib/artifact/capture.sh"
+# shellcheck source=/dev/null
 . "$RINCON_ROOT/lib/auth/cache.sh"
 # shellcheck source=/dev/null
 . "$RINCON_ROOT/lib/auth/github.sh"
