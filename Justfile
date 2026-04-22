@@ -24,7 +24,7 @@ test:
 
 shellcheck:
   @if command -v shellcheck >/dev/null 2>&1; then \
-    shellcheck --severity=warning --exclude=SC2154 bin/rincon bin/forge bin/*.sh; \
+    shellcheck --severity=warning --exclude=SC2154 bin/rincon bin/forge bin/*.sh lib/harness/*.sh; \
   else \
     printf 'shellcheck: not installed, skipping\n'; \
   fi

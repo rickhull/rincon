@@ -290,6 +290,95 @@ do_comment() {
     --body "$RINCON_COMMENT_BODY"
 }
 
+do_read_pull_request() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh pr view "$RINCON_ID" --repo "$repo_arg" --json number,title,body,state,url,headRefName,baseRefName,labels
+}
+
+do_read_issue() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh issue view "$RINCON_ID" --repo "$repo_arg" --json number,title,body,state,url,labels
+}
+
+do_update_pull_request() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh pr edit "$RINCON_ID" --repo "$repo_arg" \
+    ${RINCON_TITLE:+--title "$RINCON_TITLE"} \
+    ${RINCON_BODY:+--body "$RINCON_BODY"}
+}
+
+do_update_issue() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh issue edit "$RINCON_ID" --repo "$repo_arg" \
+    ${RINCON_TITLE:+--title "$RINCON_TITLE"} \
+    ${RINCON_BODY:+--body "$RINCON_BODY"}
+}
+
+do_label() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  subcmd=$(artifact_subcommand)
+  repo_arg=$(repo_selector)
+  gh "$subcmd" edit "$RINCON_ID" --repo "$repo_arg" \
+    ${RINCON_ADD:+--add-label "$RINCON_ADD"} \
+    ${RINCON_REMOVE:+--remove-label "$RINCON_REMOVE"}
+}
+
+do_close_pull_request() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh pr close "$RINCON_ID" --repo "$repo_arg"
+}
+
+do_close_issue() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh issue close "$RINCON_ID" --repo "$repo_arg"
+}
+
+do_reopen_pull_request() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh pr reopen "$RINCON_ID" --repo "$repo_arg"
+}
+
+do_reopen_issue() {
+  require_repo
+  [ -n "${RINCON_ID:-}" ] || fatal_error FATAL_ERROR_MISSING "id"
+  repo_arg=$(repo_selector)
+  gh issue reopen "$RINCON_ID" --repo "$repo_arg"
+}
+
+do_select() {
+  require_repo
+  repo_arg=$(repo_selector)
+  label_arg="${RINCON_LABEL:-rincon}"
+  state_arg="${RINCON_STATE:-open}"
+  limit_arg="${RINCON_LIMIT:-10}"
+
+  raw=$(gh issue list \
+    --repo "$repo_arg" \
+    --state "$state_arg" \
+    --label "$label_arg" \
+    --limit "$limit_arg" \
+    --json number,title,body,labels,createdAt,url)
+
+  [ -n "$raw" ] && [ "$raw" != "[]" ] || return 0
+
+  printf '%s' "$raw" | jq -r 'sort_by(.createdAt) | .[0] | {id: .number, title: .title, body: .body, labels: [.labels[].name], url: .url, repo: "'"$RINCON_REPO"'"}'
+}
+
 adapter_dispatch() {
   _action="${1:-${RINCON_ACTION:-}}"
   case "$_action" in
@@ -307,6 +396,10 @@ adapter_dispatch() {
     verify_all) verify_all ;;
     list_repos) verify; do_list_repos ;;
     list) verify; do_list_open ;;
+    select)
+      verify
+      do_select
+      ;;
     create)
       verify
       case ${RINCON_ARTIFACT:-} in
@@ -318,6 +411,42 @@ adapter_dispatch() {
     comment)
       verify
       do_comment
+      ;;
+    read)
+      verify
+      case ${RINCON_ARTIFACT:-} in
+        pull_request) do_read_pull_request ;;
+        issue) do_read_issue ;;
+        *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$RINCON_ARTIFACT" ;;
+      esac
+      ;;
+    update)
+      verify
+      case ${RINCON_ARTIFACT:-} in
+        pull_request) do_update_pull_request ;;
+        issue) do_update_issue ;;
+        *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$RINCON_ARTIFACT" ;;
+      esac
+      ;;
+    label)
+      verify
+      do_label
+      ;;
+    close)
+      verify
+      case ${RINCON_ARTIFACT:-} in
+        pull_request) do_close_pull_request ;;
+        issue) do_close_issue ;;
+        *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$RINCON_ARTIFACT" ;;
+      esac
+      ;;
+    reopen)
+      verify
+      case ${RINCON_ARTIFACT:-} in
+        pull_request) do_reopen_pull_request ;;
+        issue) do_reopen_issue ;;
+        *) fatal_error FATAL_ERROR_UNSUPPORTED "artifact=$RINCON_ARTIFACT" ;;
+      esac
       ;;
     *)
       fatal_error FATAL_ERROR_UNSUPPORTED "action=$_action"

@@ -1,0 +1,8 @@
+[Unit]
+Description=Rincon agent loop
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=RINCON_REPO=%i
+ExecStart=%h/.local/lib/rincon/share/scripts/rincon-loop.sh

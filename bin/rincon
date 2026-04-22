@@ -98,7 +98,7 @@ parse_args "$@"
 is_word "$action" || fatal_error FATAL_ERROR_BAD_ARG "action=$action"
 
 case $action in
-  run|run_check|diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|verify_auth|verify_repo|verify_label|verify_git|verify_all|list_repos|list|create|comment|shell) ;;
+  run|run_check|diagnostics|start_over|setup_wizard|ensure_setup|mint_token|verify|tools|verify_auth|verify_repo|verify_label|verify_git|verify_all|list_repos|list|select|create|comment|read|update|label|close|reopen|shell) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
 
@@ -150,10 +150,13 @@ RINCON_TITLE=$title        RINCON_BODY=$body              RINCON_COMMENT_BODY=$c
 RINCON_BASE_BRANCH=$base_branch  RINCON_HEAD_BRANCH=$head_branch
 RINCON_STATE=$state        RINCON_LIMIT=$limit            RINCON_ID=$id
 RINCON_DRY_RUN=$dry_run    RINCON_LABEL=$label            RINCON_MARKER=$marker
+RINCON_ADD=$add             RINCON_REMOVE=$remove
+RINCON_OUTCOME_DIR=$outcome_dir
 export RINCON_FORGE RINCON_HOST RINCON_CLI RINCON_ARTIFACT RINCON_ACTION \
        RINCON_REPO RINCON_TITLE RINCON_BODY RINCON_COMMENT_BODY \
        RINCON_BASE_BRANCH RINCON_HEAD_BRANCH RINCON_STATE RINCON_LIMIT \
-       RINCON_ID RINCON_DRY_RUN RINCON_LABEL RINCON_MARKER
+       RINCON_ID RINCON_DRY_RUN RINCON_LABEL RINCON_MARKER \
+       RINCON_ADD RINCON_REMOVE RINCON_OUTCOME_DIR
 
 # shell: mint (or reuse cached) token, spawn a subshell with GH_TOKEN exported
 if [ "$action" = shell ]; then
