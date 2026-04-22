@@ -5,6 +5,7 @@ bin_dir := justfile_directory() + "/bin"
 user_bin_dir := env_var("HOME") + "/.local/bin"
 tea_path := user_bin_dir + "/tea"
 
+export RINCON_ROOT := justfile_directory()
 export PATH := bin_dir + ":" + env_var_or_default("PATH", "")
 
 _ensure_tea:

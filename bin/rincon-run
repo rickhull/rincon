@@ -5,9 +5,8 @@
 
 set -eu
 
-script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
-repo_root=$(CDPATH='' cd "$script_dir/.." && pwd)
-prompts_dir="$repo_root/prompts"
+RINCON_ROOT="${RINCON_ROOT:-$(CDPATH='' cd "$(dirname "$0")/.." && pwd)}"
+prompts_dir="$RINCON_ROOT/share/prompts"
 
 fatal_error() {
   code=$1
@@ -141,7 +140,7 @@ case $mode in
   *) fatal_error FATAL_ERROR_UNSUPPORTED "mode=$mode" ;;
 esac
 
-GH_TOKEN=$("$script_dir/rincon" mint_token forge=github repo="$repo") \
+GH_TOKEN=$("$RINCON_ROOT/bin/rincon" mint_token forge=github repo="$repo") \
   || fatal_error FATAL_ERROR_BAD_RESPONSE "mint_token failed for repo=$repo"
 export GH_TOKEN
 

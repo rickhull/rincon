@@ -8,9 +8,8 @@
 
 set -e
 
-SCRIPT_DIR=${0%/*}
-[ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR=.
-FORGES_CONFIG="${FORGES_CONFIG:-$SCRIPT_DIR/../forges.config}"
+RINCON_ROOT="${RINCON_ROOT:-$(CDPATH='' cd "${0%/*}/.." && pwd)}"
+FORGES_CONFIG="${FORGES_CONFIG:-$RINCON_ROOT/etc/forges.config}"
 RINCON_CONFIG="${RINCON_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rincon/rincon.config}"
 
 usage() {
