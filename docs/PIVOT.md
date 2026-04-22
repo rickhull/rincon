@@ -2,69 +2,62 @@
 
 ## Where We Started
 
-Rincon began as a dispatcher for forge artifact operations — a common entry point
-that abstracts `gh`, `glab`, and `tea` behind a consistent `key=value` interface.
-The original framing: a repository owner wants controlled, scheduled, agentic
-activity across multiple forge families, and Rincon is the tool that makes that
-possible regardless of which CLI is underneath.
+Rincon began as a dispatcher for forge artifact operations — a common entry
+point that abstracts `gh`, `glab`, and `tea` behind a consistent `key=value`
+interface. The original framing: a repository owner wants controlled, scheduled,
+agentic activity across multiple forge families, and Rincon is the tool that
+makes that possible regardless of which CLI is underneath. This produced a
+working implementation: the dispatcher (`bin/rincon`), the forge registry
+(`bin/forge`, `forges.config`), and a GitHub adapter (`bin/gh.sh`) with auth,
+artifact creation, commenting, listing, and diagnostics. The GitHub App auth
+flow — JWT minting, token caching, setup wizard — is solid and non-trivial.
+That work stands.
 
-This produced a working implementation: a dispatcher (`bin/rincon`), a forge
-registry (`bin/forge`, `forges.config`), and a GitHub adapter (`bin/gh.sh`) with
-auth, artifact creation, commenting, listing, and a full suite of diagnostics.
-The GitHub App auth flow — JWT minting, token caching, setup wizard — is solid and
-non-trivial. That work stands.
+## The Cloud
 
-## The Higher Hilltop
+Partway through building the agent harness, the vision went cloudy. It looked
+for a while like the forge abstraction was the wrong altitude — that the agent
+would use `gh` directly, that Rincon's real value was only auth and the
+harness, and that the common layer (`create`, `comment`, `list_open`) was
+scaffolding the agent would route around. The harness milestone in
+`bin/rincon-run` — bounded codex execution, sandbox tiers, minted token,
+structured JSON output — only sharpened the question: if the harness is
+the point, what is the dispatcher for?
 
-After building the auth foundation and beginning work on the agent harness, the
-view shifted. A few things became clear:
+## The Clearing
 
-**The agent doesn't need Rincon as a forge abstraction.** The agent uses `gh`
-directly. It already knows how to create issues and pull requests. Asking it to
-learn `bin/rincon create` instead adds complexity with no benefit. The agent's
-tools are the standard CLIs; Rincon's job is to set up the environment those tools
-run in.
+The premise, restated, resolves it: a systemd timer fires; the agent wakes up
+in the target repo; it reads `RINCON.md` plus open issues plus recent history;
+it picks one bounded, scoped work item; it works to acceptance; Rincon's
+contract is that exactly one forge artifact — a PR, a new issue, or an update
+to an existing artifact — represents the run. The agent declares intent by
+writing a single outcome file (`.rincon/outcome.branch|issue|comment`) and
+Rincon, from outside the sandbox, performs the forge write with the correct
+label and marker. The agent never calls `gh` for writes. Rincon owns every
+write to the forge.
 
-**Rincon's real value is in two places.** First, auth: GitHub App JWT minting and
-token management is genuinely hard, and Rincon does it well. Second, the harness:
-scheduling, environment preparation, prompt composition, and structured output
-capture. These are the things the agent cannot do for itself.
+## The New Direction
 
-**The Justfile is an admin tool, not the operational interface.** Normal operation
-originates from the user's target repository — a different directory entirely.
-`bin/rincon` and `bin/rincon-run` must be on PATH, invoked from wherever the user
-is standing. The Justfile serves rincon's own development: shellcheck, install,
-diagnostics, harness testing.
+Rincon is **the thing that owns the remote forge on behalf of the agent.**
+The common layer is not scaffolding — it is the core responsibility on the
+forge side, and it needs to be a complete artifact toolkit: create, update,
+read, link, label, close/reopen, comment, review. The harness (`rincon-run`)
+composes prompts from a layered library, mints a token scoped by
+`.rincon.toml` policy, runs codex in the target repo, and finalizes outcomes
+by calling the common layer. `RINCON.md` is in-band agent context;
+`.rincon.toml` is out-of-band Rincon-only policy. State lives on the forge:
+issues with the `rincon` label are the work queue. Each run is stateless and
+emits one JSON record on disk. The agent is autonomous; policy is the brake.
 
-## The Tension
+## Open Questions
 
-We built a cross-CLI forge operation library. We are now reconsidering whether
-the agent should use it. The answer is: probably not for routine operations, but
-the common layer still earns its keep for two reasons.
-
-First, it normalizes the artifact shape across CLIs. Running `bin/rincon create`
-against GitHub, GitLab, and Gitea will expose where the adapters diverge — that
-is useful knowledge even if the agent never calls it directly.
-
-Second, it gives the human operator one entry point. A maintainer testing Rincon's
-behavior doesn't want to know whether `gh issue create` or `glab issue create` is
-underneath. The abstraction serves the human, not the agent.
-
-## The Next Summit
-
-Rincon is an **agent environment setup and harness tool** first. The forge
-operation library is a useful secondary layer — for human operators and for
-fleshing out adapter differences — but it is not the core.
-
-The tightest foundation going forward:
-
-- **Auth**: `setup_wizard`, `ensure_setup`, `mint_token`, `verify`, `shell`
-- **Harness**: `bin/rincon-run` with preamble + task composition, `mode=` for
-  sandbox tiers, structured JSON output
-- **Common layer**: `create`, `comment`, `list_open` — kept, but understood as a
-  human-facing and adapter-testing interface, not an agent API
-- **Operational posture**: `bin/rincon` and `bin/rincon-run` on PATH, invoked from
-  the target repository; Justfile scoped to rincon's own admin tasks
-
-The dispatcher-adapter model is correct. The scope of what the dispatcher exposes
-to agents is narrower than originally imagined.
+The shape is clear but several design points remain. What are the exact
+schemas of the three outcome files — enough for Rincon to finalize without
+guessing, strict enough to parse reliably? How does token scope derive from
+`.rincon.toml` policy, and which fields belong there? When many candidate
+work items exist, does the agent choose (guided by prompt) or does Rincon
+select before launching? Should a filed issue ever trigger a follow-on deep
+run automatically, or must a human gate that transition? How does the prompt
+library layer system defaults, mode chunks, and user overrides without
+drifting toward a composition DSL? These are the next things to decide
+before the foundation is rebuilt to match.

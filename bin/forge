@@ -1,28 +1,158 @@
 #!/bin/sh
-# Query forge metadata from forges.config.
-# Usage:
-#   bin/forge list
-#   bin/forge table
-#   bin/forge <key>
-#   bin/forge <key>.<field>
-#   bin/forge keys.<field>=<value>
+# Query forge metadata from forges.config and manage enablement state.
+#
+# Model: each forge has a short friendly *key* (primary) and a unique
+# *hostname* (secondary index). Discovery (list/table/bare arg) and identity
+# (allowed/enable/disable) accept either; lookup (KEY FIELD or KEY.FIELD)
+# requires the key.
 
 set -e
 
 SCRIPT_DIR=${0%/*}
 [ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR=.
 FORGES_CONFIG="${FORGES_CONFIG:-$SCRIPT_DIR/../forges.config}"
+RINCON_CONFIG="${RINCON_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rincon/rincon.config}"
 
 usage() {
-  printf 'usage: bin/forge list\n'
-  printf '       bin/forge table\n'
-  printf '       bin/forge <key>\n'
-  printf '       bin/forge <key>.<field>\n'
-  printf '       bin/forge keys.<field>=<value>\n'
+  cat <<'EOF' >&2
+usage: bin/forge list
+       bin/forge table
+       bin/forge <key|hostname>
+       bin/forge <key> <field>
+       bin/forge <key>.<field>
+       bin/forge keys.<field>=<value>
+       bin/forge enabled
+       bin/forge allowed <key|hostname>
+       bin/forge enable  <key|hostname>
+       bin/forge disable <key|hostname>
+EOF
   exit 1
 }
 
-[ $# -eq 1 ] || usage
+# Return 0 if $1 is a known key in forges.config.
+is_key() {
+  awk -F= -v k="$1" '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      if (m[1] == k) { found=1; exit }
+    }
+    END { exit !found }
+  ' "$FORGES_CONFIG"
+}
+
+# Print the key whose hostname matches $1, or nothing.
+hostname_key() {
+  awk -F= -v h="$1" '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      if (m[2] == "hostname" && substr($0, index($0, "=") + 1) == h) { print m[1]; exit }
+    }
+  ' "$FORGES_CONFIG"
+}
+
+# Normalize key-or-hostname to canonical key; prints key on success.
+resolve_key() {
+  input=$1
+  if is_key "$input"; then
+    printf '%s\n' "$input"
+    return 0
+  fi
+  key=$(hostname_key "$input")
+  if [ -n "$key" ]; then
+    printf '%s\n' "$key"
+    return 0
+  fi
+  printf 'bin/forge: unknown forge: %s\n' "$input" >&2
+  return 1
+}
+
+# Print all fields for a known key; hostname line first.
+show_fields() {
+  awk -F= -v k="$1" '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      if (m[1] != k) next
+      if (m[2] == "hostname") { hostname_line = $0 }
+      else { lines[++n] = $0 }
+    }
+    END {
+      if (hostname_line != "") print hostname_line
+      for (i = 1; i <= n; i++) print lines[i]
+    }
+  ' "$FORGES_CONFIG"
+}
+
+# Print one field value for a known key; error if missing.
+show_field() {
+  key=$1
+  field=$2
+  val=$(awk -F= -v k="$key" -v f="$field" '
+    /^[[:space:]]*$/ { next }
+    {
+      if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
+      if (m[1] == k && m[2] == f) { print substr($0, index($0, "=") + 1); exit }
+    }
+  ' "$FORGES_CONFIG")
+  if [ -z "$val" ]; then
+    printf 'bin/forge: no field %s for key: %s\n' "$field" "$key" >&2
+    return 1
+  fi
+  printf '%s\n' "$val"
+}
+
+read_enabled() {
+  [ -f "$RINCON_CONFIG" ] || return 0
+  awk '
+    /^RINCON_FORGES_ENABLED=/ {
+      val = substr($0, index($0, "=") + 1)
+      gsub(/^"|"$/, "", val)
+      print val
+      exit
+    }
+  ' "$RINCON_CONFIG"
+}
+
+write_enabled() {
+  new_value=$1
+  config_dir=${RINCON_CONFIG%/*}
+  [ -d "$config_dir" ] || mkdir -p "$config_dir"
+  if [ ! -f "$RINCON_CONFIG" ]; then
+    printf 'RINCON_FORGES_ENABLED="%s"\n' "$new_value" > "$RINCON_CONFIG"
+    return 0
+  fi
+  tmp=$(mktemp)
+  awk -v val="$new_value" '
+    BEGIN { written = 0 }
+    /^RINCON_FORGES_ENABLED=/ {
+      if (!written) { printf "RINCON_FORGES_ENABLED=\"%s\"\n", val; written = 1 }
+      next
+    }
+    { print }
+    END { if (!written) printf "RINCON_FORGES_ENABLED=\"%s\"\n", val }
+  ' "$RINCON_CONFIG" > "$tmp"
+  mv "$tmp" "$RINCON_CONFIG"
+}
+
+list_contains() {
+  needle=$1
+  shift
+  for v in "$@"; do
+    [ "$v" = "$needle" ] && return 0
+  done
+  return 1
+}
+
+[ $# -ge 1 ] || usage
+
+case "$1" in
+  list|table|enabled)       [ $# -eq 1 ] || usage ;;
+  allowed|enable|disable)   [ $# -eq 2 ] || usage ;;
+  keys.*)                   [ $# -eq 1 ] || usage ;;
+  *)                        [ $# -ge 1 ] && [ $# -le 2 ] || usage ;;
+esac
 
 case "$1" in
   list)
@@ -45,6 +175,7 @@ case "$1" in
       }
     ' "$FORGES_CONFIG" | sort
     ;;
+
   table)
     printf '%-14s  %-24s  %-8s  %s\n' key hostname cli name
     printf '%-14s  %-24s  %-8s  %s\n' --- -------- --- ----
@@ -70,8 +201,43 @@ case "$1" in
         "$key" "${hostname:--}" "${cli:--}" "${name:--}"
     done
     ;;
+
+  enabled)
+    read_enabled
+    ;;
+
+  allowed)
+    key=$(resolve_key "$2") || exit 1
+    # shellcheck disable=SC2046 # word splitting is intentional
+    list_contains "$key" $(read_enabled)
+    ;;
+
+  enable)
+    key=$(resolve_key "$2") || exit 1
+    current=$(read_enabled)
+    # shellcheck disable=SC2086
+    if list_contains "$key" $current; then
+      exit 0
+    fi
+    if [ -n "$current" ]; then
+      write_enabled "$current $key"
+    else
+      write_enabled "$key"
+    fi
+    ;;
+
+  disable)
+    key=$(resolve_key "$2") || exit 1
+    current=$(read_enabled)
+    new=
+    for v in $current; do
+      [ "$v" = "$key" ] && continue
+      if [ -n "$new" ]; then new="$new $v"; else new="$v"; fi
+    done
+    write_enabled "$new"
+    ;;
+
   keys.*)
-    # keys.<field>=<value>: print all keys where field matches value
     filter=${1#keys.}
     field=${filter%%=*}
     value=${filter#*=}
@@ -84,43 +250,51 @@ case "$1" in
       }
     ' "$FORGES_CONFIG" | sort
     ;;
-  *.*)
-    # <key>.<field>: print one field value for a key
-    key=${1%%.*}
-    field=${1#*.}
-    val=$(awk -F= -v k="$key" -v f="$field" '
-      /^[[:space:]]*$/ { next }
-      {
-        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
-        if (m[1] == k && m[2] == f) { print substr($0, index($0, "=") + 1); exit }
-      }
-    ' "$FORGES_CONFIG")
-    [ -n "$val" ] || {
-      printf 'bin/forge: no field %s for key: %s\n' "$field" "$key" >&2
-      exit 1
-    }
-    printf '%s\n' "$val"
-    ;;
+
   *)
-    # <key>: print all fields for that key (raw config lines, hostname first)
-    key=$1
-    out=$(awk -F= -v k="$key" '
-      /^[[:space:]]*$/ { next }
-      {
-        if (match($1, /^(.*)\.([^.]+)$/, m) == 0) next
-        if (m[1] != k) next
-        if (m[2] == "hostname") { hostname_line = $0 }
-        else { lines[++n] = $0 }
-      }
-      END {
-        if (hostname_line != "") print hostname_line
-        for (i = 1; i <= n; i++) print lines[i]
-      }
-    ' "$FORGES_CONFIG")
-    [ -n "$out" ] || {
-      printf 'bin/forge: unknown key: %s\n' "$key" >&2
-      exit 1
-    }
-    printf '%s\n' "$out"
+    arg=$1
+
+    # Two-arg form: KEY FIELD, strict-key lookup.
+    if [ $# -eq 2 ]; then
+      if ! is_key "$arg"; then
+        hk=$(hostname_key "$arg")
+        if [ -n "$hk" ]; then
+          printf 'bin/forge: lookup requires a key, not a hostname: %s (try: bin/forge %s %s)\n' \
+            "$arg" "$hk" "$2" >&2
+        else
+          printf 'bin/forge: unknown key: %s\n' "$arg" >&2
+        fi
+        exit 1
+      fi
+      show_field "$arg" "$2"
+      exit 0
+    fi
+
+    # Single arg: whole-arg hostname match wins first (discovery).
+    hk=$(hostname_key "$arg")
+    if [ -n "$hk" ]; then
+      show_fields "$hk"
+      exit 0
+    fi
+
+    # Otherwise: dotted is KEY.FIELD lookup; bare is key discovery.
+    case "$arg" in
+      *.*)
+        key=${arg%%.*}
+        field=${arg#*.}
+        if ! is_key "$key"; then
+          printf 'bin/forge: unknown forge: %s\n' "$arg" >&2
+          exit 1
+        fi
+        show_field "$key" "$field"
+        ;;
+      *)
+        if ! is_key "$arg"; then
+          printf 'bin/forge: unknown forge: %s\n' "$arg" >&2
+          exit 1
+        fi
+        show_fields "$arg"
+        ;;
+    esac
     ;;
 esac

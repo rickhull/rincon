@@ -26,6 +26,7 @@ usage: bin/rincon-run <action> [key=value ...]
 
 actions:
   run       run a bounded agent task
+  check     verify the harness can round-trip to the agent backend
 
 key=value parameters (RINCON_RUN_* env vars set defaults):
   repo=OWNER/REPO     required: target repository
@@ -74,8 +75,40 @@ done
 
 case $action in
   run) ;;
+  check) ;;
   *) fatal_error FATAL_ERROR_UNSUPPORTED "action=$action" ;;
 esac
+
+if [ "$action" = check ]; then
+  case $harness in
+    codex)
+      need_cmd codex
+      need_cmd timeout
+      need_cmd jq
+
+      probe_out=$(mktemp)
+      trap 'rm -f "$probe_out"' EXIT INT TERM
+      probe_exit=0
+      timeout 30 codex exec "respond with: ok" \
+        -s read-only \
+        -c 'ask_for_approval="never"' \
+        --ephemeral \
+        >"$probe_out" 2>&1 \
+        || probe_exit=$?
+
+      if [ "$probe_exit" -eq 0 ] && [ -s "$probe_out" ]; then
+        printf 'codex: ready\n'
+        exit 0
+      fi
+
+      printf 'codex: not ready (exit=%d)\n' "$probe_exit" >&2
+      printf -- '---\n' >&2
+      cat "$probe_out" >&2
+      exit 1
+      ;;
+    *) fatal_error FATAL_ERROR_UNSUPPORTED "harness=$harness" ;;
+  esac
+fi
 
 [ -n "$repo" ] || fatal_error FATAL_ERROR_MISSING "repo=OWNER/REPO"
 
