@@ -18,7 +18,7 @@ Key properties:
 Rincon registers a single GitHub App per forge account. The app acts as Rincon's
 identity for all operations: creating PRs, issues, comments, and listing artifacts.
 
-The app is private by default -- only the registering account can install it.
+The app is private by default — only the registering account can install it.
 
 ### Identifiers
 
@@ -34,7 +34,7 @@ on the app's settings page.
 
 ### Navigation
 
-From GitHub Settings (profile picture -> Settings):
+From GitHub Settings (profile picture → Settings):
 
 | Destination | Sidebar path |
 |---|---|
@@ -73,52 +73,76 @@ settings page). Rincon requires these repository permissions:
 
 No account-level or organization-level permissions are needed.
 
-The registration URL pre-fills name, homepage, and permissions, but GitHub does not
-honor all query params for permissions. Verify the Permissions section manually after
-creating the app.
+The setup wizard generates a registration URL with permissions pre-filled. Verify the
+Permissions section manually after creating the app, as GitHub does not honor all query
+params.
 
-## Registration and Installation
+## Setup Wizard
 
-### Registration
+Run `bin/rincon setup_wizard` (or `bin/rincon start_over` to clear existing state first).
+The wizard is resume-safe: each value is written to `rincon.config` immediately via
+`accum()`, so an interrupted run can be continued.
 
-Produces: Client ID, private key (.pem file).
+The wizard steps:
 
-1. Navigate to Settings > Developer Settings > GitHub Apps > New GitHub App
-2. Fill in: name, homepage URL
-3. Set permissions (see above)
-4. Disable webhooks
-5. Set visibility to private (only this account)
-6. Click "Create GitHub App"
-7. Note the Client ID from the success page
-8. Scroll past "Client secrets" (not needed) to "Private keys"
-9. Click "Generate a private key" -- a .pem file downloads immediately
-10. Note the SHA256 fingerprint shown for the new key
+1. **App name** — default `Rincon-agent` (from `example.config`)
+2. **Homepage URL** — default from `example.config`
+3. **Load registration URL** — wizard prints a pre-filled URL with name, homepage, and
+   permissions already encoded; you open it in a browser
+4. **Verify form fields** — wizard prints expected values to confirm before submitting
+5. **Client ID** — paste from the registration success page (required)
+6. **Generate private key** — wizard prompts you to click "Generate a private key"; a
+   `.pem` file downloads; paste the SHA256 fingerprint shown (validated for format)
+7. **Install the app** — wizard shows the install URL and walks through the steps
+8. **Installation ID** — wizard explains how to find it from the browser URL
+   (`Settings > Integrations > Applications > Configure`); paste it (required)
+9. **Place the `.pem`** — wizard prints the exact `mv` command for your Downloads folder
+10. **Finalize** — config and `.pem` are chmod 600
 
-### Installation
+### Validation
 
-Produces: Installation ID.
+`bin/rincon ensure_setup` validates the setup without re-running the wizard:
 
-1. From the app settings page, click "Install App" in the left sidebar
-2. Click "Install" next to your account
-3. Choose repository access (all or select repos)
-4. Note the Installation ID from the URL: `settings/installations/<ID>`
+- Config file exists and is readable
+- `RINCON_GH_CLIENT_ID` is non-empty
+- `RINCON_GH_INSTALLATION_ID` is non-empty
+- `rincon.pem` exists and is readable
+- Both files are chmod 600
 
-### Credentials
+If the config file is missing, `ensure_setup` launches `setup_wizard` automatically.
 
-After registration and installation, you have:
+## Credentials
+
+After setup, you have:
 
 | Item | Stored as | Location |
 |---|---|---|
 | Client ID | `RINCON_GH_CLIENT_ID` | `~/.config/rincon/rincon.config` |
 | Installation ID | `RINCON_GH_INSTALLATION_ID` | `~/.config/rincon/rincon.config` |
+| App name (display) | `RINCON_GH_APP_NAME` | `~/.config/rincon/rincon.config` |
+| Homepage (display) | `RINCON_GH_APP_HOMEPAGE` | `~/.config/rincon/rincon.config` |
+| PEM fingerprint | `RINCON_GH_PEM_FINGERPRINT` | `~/.config/rincon/rincon.config` |
 | Private key | PEM file | `~/.config/rincon/rincon.pem` |
-| Key fingerprint | `RINCON_GH_PEM_FINGERPRINT` | `~/.config/rincon/rincon.config` |
 
 Config files are mode 600 (owner read/write only). No Client secrets are stored.
 
-## Token Scheme
+The PEM path defaults to `${rincon_config_dir}/rincon.pem`. Set `RINCON_GH_APP_PEM_FILE`
+to override.
 
-Rincon does not use `gh auth login`. Instead, it mints short-lived tokens on demand.
+### Installation ID
+
+The installation ID is stored in `rincon.config` as the primary source. At mint time,
+if `RINCON_GH_INSTALLATION_ID` is empty, Rincon resolves it dynamically by querying
+`/repos/OWNER/REPO/installation` with the JWT — but this requires `repo=` to be
+provided and adds a network round-trip. The stored value is preferred.
+
+To look up the installation ID without running the wizard:
+
+```sh
+gh api /repos/OWNER/REPO/installation | jq .id
+```
+
+## Token Scheme
 
 ### Flow
 
@@ -135,6 +159,9 @@ PEM file + Client ID
  Installation token (valid 1 hour)
        |
        v
+ Cached to ~/.config/rincon/token
+       |
+       v
  GH_TOKEN for gh CLI
 ```
 
@@ -146,12 +173,22 @@ PEM file + Client ID
 - `exp`: 9 minutes from now (10 minute max)
 - Signed with the private key via `openssl dgst -sha256 -sign`
 
+### Token caching
+
+Minted tokens are cached to `~/.config/rincon/token` (mode 600). The cache file stores
+the token and its expiry epoch on two lines. On subsequent calls to `mint_token`, the
+cached token is returned if it has more than 60 seconds of validity remaining.
+
+To force a fresh token regardless of the cache, set `RINCON_TOKEN_REFRESH=1`.
+
+The cache file path can be overridden with `RINCON_TOKEN_FILE`.
+
 ### Token properties
 
 - Valid for 1 hour
 - Scoped to the installation's repository access
 - Scoped to the app's registered permissions
-- No refresh mechanism -- just mint a new one
+- No refresh mechanism — just mint a new one
 
 ## Security Posture
 
@@ -161,30 +198,33 @@ PEM file + Client ID
   (not secret but not public), display values, key fingerprint. Mode 600.
 - **Private key** (`rincon.pem`): The RSA private key used to sign JWTs. Mode 600.
   This is the most sensitive credential. Guard it like an SSH key.
+- **Token cache** (`token`): Short-lived installation token, expiry epoch. Mode 600.
+  Valid for at most 1 hour.
 
 ### What's NOT stored
 
 - No Client secrets (OAuth flow not used)
 - No PATs
-- No tokens on disk -- minted in memory, passed via environment variable
 
 ### Attack surface
 
-- Compromised PEM file -> attacker can mint tokens for 1 hour windows
-- Compromised config -> attacker knows the Client ID and Installation ID (insufficient
-  alone without the PEM)
-- Token exposure -> valid for at most 1 hour, scoped to permitted repos/operations
+- Compromised PEM file → attacker can mint tokens for any 1-hour window
+- Compromised token cache → valid for at most 1 hour, scoped to permitted repos/operations
+- Compromised config (without PEM) → Client ID and Installation ID alone are insufficient
 
 ### Recommendations
 
-- Use `RINCON_GH_APP_PEM_FILE` to override the PEM path if needed
-- Revoke and regenerate the private key if you suspect compromise
 - Use repository-scoped installations (not "all repos") when possible
+- Revoke and regenerate the private key if you suspect compromise
+- Use `RINCON_GH_APP_PEM_FILE` to override the PEM path if needed
 
 ## gh CLI and Artifacts
 
 Rincon drives the `gh` CLI for all GitHub operations. Authentication is via `GH_TOKEN`,
-set from the minted installation token. Rincon does not use `gh auth login`.
+set from the minted (or cached) installation token. Rincon does not use `gh auth login`.
+
+`ensure_token()` in the adapter checks for an existing `GH_TOKEN` or `GITHUB_TOKEN`
+in the environment before minting — if either is set, it is used as-is.
 
 ### Supported artifacts
 
@@ -197,30 +237,60 @@ set from the minted installation token. Rincon does not use `gh auth login`.
 
 Every created artifact receives:
 
-1. **Label** (`RINCON_LABEL`, default `rincon`): a public GitHub label, visible in the
-   UI and queryable via `--label`
-2. **Marker**: an HTML comment in the body: `<!-- rincon: forge=... host=... -->`
+1. **Label** (`RINCON_LABEL`, default `rincon`): a GitHub label, visible in the UI and
+   queryable via `--label`
+2. **Marker**: an HTML comment appended to the body:
+   `<!-- rincon: forge=... host=... cli=... artifact=... -->`
 
 ### Dry run
 
-All create and comment operations support `RINCON_DRY_RUN=1`. When set, the operation
-outputs a JSON description of what would happen, with no side effects.
+All create and comment operations support `RINCON_DRY_RUN=1` (or `dry_run=1` on the
+CLI). When set, the operation prints a JSON description of what would happen with no
+side effects.
 
 ### Commands
 
 ```sh
-bin/rincon start_over              # wipe config and PEM, run fresh wizard
-bin/rincon setup_wizard            # resume from partial config
+# Setup
+bin/rincon setup_wizard            # guided interactive setup
+bin/rincon start_over              # clear config/pem/token cache, rerun wizard
 bin/rincon ensure_setup            # validate config, run wizard if incomplete
-bin/rincon mint_token repo=OWNER/REPO  # mint installation token
-bin/rincon verify forge=github     # check gh auth
-bin/rincon list_open repo=OWNER/REPO   # list open PRs/issues
-bin/rincon create repo=OWNER/REPO title="..." body="..."  # create artifact
+
+# Auth
+bin/rincon mint_token forge=github           # mint (or return cached) token; prints to stdout
+bin/rincon verify forge=github               # verify gh auth works
+bin/rincon shell forge=github                # spawn subshell with GH_TOKEN set
+
+# Operations
+bin/rincon list_repos forge=github
+bin/rincon list_open forge=github repo=OWNER/REPO
+bin/rincon create forge=github repo=OWNER/REPO artifact=issue title="..." body="..."
+bin/rincon create forge=github repo=OWNER/REPO artifact=pull_request \
+    title="..." body="..." head_branch=my-branch
+bin/rincon comment forge=github repo=OWNER/REPO artifact=issue number=42 \
+    comment_body="..."
+
+# Diagnostics
+bin/rincon diagnostics             # local path/tool checks, no auth required
+bin/rincon check_auth forge=github
+bin/rincon check_repo forge=github repo=OWNER/REPO
+bin/rincon check_all forge=github repo=OWNER/REPO
 ```
 
 ## References
 
-- [GH_AUTH.md](GH_AUTH.md) -- auth model and minting flow
-- [GH_CLIENT_ID.md](GH_CLIENT_ID.md) -- Client ID vs App ID
-- [GH_DOC_REFERENCE.md](GH_DOC_REFERENCE.md) -- GitHub docs links
-- [TERMINOLOGY.md](TERMINOLOGY.md) -- Rincon terminology
+### gh CLI
+
+- [gh manual](https://cli.github.com/manual/) — top-level entry point
+- [gh help environment](https://cli.github.com/manual/gh_help_environment) — `GH_TOKEN`, `GH_HOST`, `GH_REPO` and related env vars
+- [gh api](https://cli.github.com/manual/gh_api) — raw API access when subcommands are insufficient
+
+### GitHub App
+
+- [Generating a JWT for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-json-web-token-jwt-for-a-github-app)
+- [Generating an installation access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+- [Managing private keys](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps)
+
+### Other
+
+- [TERMINOLOGY.md](TERMINOLOGY.md) — Rincon terminology
