@@ -21,9 +21,63 @@ real-time user interaction. This changes the economics fundamentally:
 
 The key insight: **Rincon's scheduling model makes free tiers production-viable.**
 
+For the deeper model-by-model catalog, especially OpenRouter and Groq coding
+models, see `docs/FREE_TIER_MODELS.md`.
+
 ## Free tier providers
 
-### Google Gemini (GOOGLE_API_KEY)
+### Provider matrix
+
+This is the practical current map for providers Rincon models in its provider
+catalog.
+
+| Provider | In Rincon catalog? | Free API tier? | How expansive is it? |
+|-------|---|---|---|
+| OpenRouter | Yes | Yes | Broadest free catalog. As of 2026-04, `llm openrouter models --free --json` returns 30 free models spanning NVIDIA Nemotron, Tencent Hunyuan 3, Google Gemma 4, OpenAI gpt-oss, Qwen3 Coder, Z.ai GLM 4.5 Air, Poolside Laguna (coding), InclusionAI Ling 2.6, MiniMax M2.5, Llama 3.x, and more. |
+| Vercel AI Gateway | No | Yes | Gateway candidate. Official docs say team accounts get $5/month in free AI Gateway credits and all models are available. Public model discovery endpoint requires no auth; request auth uses `AI_GATEWAY_API_KEY`. |
+| Google Gemini | Yes | Yes | Broad direct free tier with published limits across text, live, image, TTS, embeddings, and Gemma models. |
+| Groq | Yes | Yes | Broad free access to many open-weight models plus Groq systems like `groq/compound` and `groq/compound-mini`. |
+| Mistral | Yes | Yes | Direct free Experiment plan exists; this local `MISTRAL_API_KEY` is an Experiment-plan key with no credits attached, so direct Mistral use can rate-limit but should not lose money. |
+| Anthropic | Yes | No general free API tier | Paid API with spend/rate tiers. |
+| DeepSeek | Yes | No general free API tier | Cheap paid API, but not a standard published free tier. |
+| xAI | Yes | No normal free API tier | Paid API with spend-based tiers; occasional credits/promos may exist, but not a broad free inference tier. |
+| OpenAI | Yes | No general free API tier | Paid API. |
+
+### Special free-tier features
+
+Not all free tiers are shaped the same. Two providers stand out for Rincon's
+use case:
+
+- **OpenRouter** offers `openrouter/free`, a free meta-router that selects from
+  currently available free models and filters for needed capabilities such as
+  tool use or structured outputs.
+- **Vercel AI Gateway** offers a unified gateway with monthly free credits.
+  The models endpoint (`https://ai-gateway.vercel.sh/v1/models`) is public
+  and returns model IDs, context windows, tags, and pricing metadata. The
+  canonical request auth variable is `AI_GATEWAY_API_KEY`; `VERCEL_API_KEY`
+  may exist as a local shadow/legacy alias but should not be the catalog name.
+  Vercel is not yet in Rincon's provider catalog, but is a strong candidate
+  for a future gateway provider. See `docs/VERCEL.md` for Gateway credit,
+  pricing, and DeepSeek route notes.
+- **Groq** offers `groq/compound` and `groq/compound-mini`, which are not
+  free-model routers but higher-level systems with built-in tools like web
+  search and code execution.
+
+No other provider we currently model offers a direct equivalent to
+`openrouter/free`:
+
+- Google Gemini has a strong direct free API but no free-model router
+- Mistral has a direct free Experiment plan but no router-style free
+  abstraction; OpenRouter also hosts separate Mistral `:free` models
+- Google Cloud now presents this pricing under Agent Platform / Gemini
+  Enterprise Agent Platform. It is a Google Cloud route for Gemini and
+  agent runtime work, not the same thing as the Gemini API free-tier smoke
+  path, and should be modeled separately if Rincon needs Google
+  Cloud-specific auth/routing.
+- Anthropic, DeepSeek, xAI, and OpenAI do not publish a comparable free-router
+  feature
+
+### Google Gemini (GEMINI_API_KEY)
 
 Free API key at [aistudio.google.com](https://aistudio.google.com). No credit
 card required. All Gemini models have a free tier.
@@ -42,14 +96,27 @@ $0.30/$2.50 (2.5 Flash).
 Free signup at [openrouter.ai](https://openrouter.ai). Models suffixed `:free`
 cost $0. Requires an API key but no payment.
 
+Surveyed 2026-04-28 via `llm openrouter models --free --json`. Highlights:
+
 | Model | Context | Max Output | Thinking | Notes |
 |-------|---------|------------|----------|-------|
-| NVIDIA Nemotron 3 Super | 262K | 262K | Yes | #4 Programming |
-| Qwen3 Coder 480B | 262K | 262K | No | Coding-specialized |
+| Tencent Hunyuan 3 Preview | 262K | 262K | — | Largest combined ctx + output |
+| NVIDIA Nemotron 3 Super 120B-A12B | 262K | 262K | Yes | Strong reasoning/programming |
+| NVIDIA Nemotron 3 Nano Omni 30B-A3B | 256K | 64K | Yes | Multimodal text+image+audio+video |
+| InclusionAI Ling 2.6 1T | 262K | 32K | — | 1T MoE, broad capability |
+| Qwen3 Coder | 262K | 262K | No | Coding-specialized |
+| Google Gemma 4 31B IT | 262K | 32K | — | New Gemma 4 generation |
+| Google Gemma 4 26B-A4B IT | 262K | 32K | — | MoE variant |
 | OpenAI gpt-oss-120b | 131K | 131K | Yes | Tool use |
+| OpenAI gpt-oss-20b | 131K | 8K | Yes | Smaller gpt-oss |
 | Z.ai GLM 4.5 Air | 131K | 96K | Yes | |
-| Meta Llama 3.3 70B | 65K | 4K | No | |
+| Poolside Laguna M.1 | 131K | 8K | Yes | Coding agent (efficient) |
+| Poolside Laguna XS.2 | 131K | 8K | Yes | Smallest coding agent |
 | MiniMax M2.5 | 197K | 8K | Yes | |
+| Meta Llama 3.3 70B Instruct | 65K | — | No | |
+| NVIDIA Nemotron Nano 12B v2 VL | 128K | 128K | — | Vision-language |
+
+Full live list: `llm openrouter models --free --json | jq -r '.[].id'`.
 
 Free limits: 20 RPM. 50 RPD (no credits) or 1K RPD (with $10+ credits
 purchased). Promotional models may expire — check the listings periodically.
@@ -72,15 +139,48 @@ limitation is the 8K max output window.
 
 ### DeepSeek (DEEPSEEK_API_KEY)
 
-Not free, but effectively free for Rincon's workload:
+Not free, but effectively free for Rincon's workload. DeepSeek Flash is
+cheap enough that dozens of short Rincon smoke iterations can cost only
+fractions of a cent to a few cents, depending on prompt size and cache
+hits:
 
 | Model | Input $/M | Output $/M | Context | Max Output | Thinking |
 |-------|-----------|------------|---------|------------|----------|
 | DeepSeek V4 Flash | $0.14 | $0.28 | 1M | 384K | Yes |
 | DeepSeek V4 Pro | $0.435 | $0.87 | 1M | 384K | Yes |
 
-Cache hits are $0.028/M input tokens. A typical harness task (a few hundred
-tokens in, a few hundred out) costs well under $0.01.
+Cache hits are $0.028/M input tokens. A typical small harness task costs
+well under $0.01. Large agentic harnesses may still send much larger
+system prompts, so measure the harness route rather than only the model.
+
+### Z.ai (ZAI_API_KEY)
+
+Z.ai is in the Rincon provider catalog (`zai`) and can be a cheap
+subscription/API-key route. In this environment it is used as a Claude
+front end with environment-variable overrides and includes a useful free
+tier. Treat it as a first-class cheap exploration route when available,
+but keep the auth model distinct from Anthropic's own API key and Claude
+subscription credentials.
+
+## Auth and cost are separate axes
+
+Rincon users commonly have subscription-backed CLIs:
+
+- Claude Code may work through Claude web/subscription credentials. That
+  is separate from `ANTHROPIC_API_KEY`, which bills the Anthropic API.
+- Codex may work through OpenAI web/subscription credentials. That is
+  separate from `OPENAI_API_KEY`, and many Codex users will not have an
+  OpenAI API key exported.
+- Gemini CLI has both interactive OAuth and API-key modes. Rincon's
+  headless path prefers API-key mode, and Gemini Flash has a strong free
+  API tier.
+- Z.ai can behave like a Claude-style front end while using a provider
+  API key and cheap/free subscription allowance.
+
+So "subscription available", "API key exported", "free tier", and
+"pay-per-token" should be tracked independently. For dev-testing,
+prefer free or cheap routes, but do not avoid all direct API routes:
+DeepSeek Flash and Z.ai can be cheap enough for repeated iteration.
 
 ## Free models by harness
 
@@ -98,13 +198,16 @@ models (`:free` suffix). Config in `~/.pi/agent/settings.json`:
 
 Available free models via pi:
 
-- **Google direct**: `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`
+- **Gemini direct**: `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`
 - **OpenRouter**: `nvidia/nemotron-3-super-120b-a12b:free`, `openai/gpt-oss-120b:free`,
   `qwen/qwen3-coder:free`, `z-ai/glm-4.5-air:free`, `minimax/minimax-m2.5:free`,
   `meta-llama/llama-3.3-70b-instruct:free`, `openrouter/free`
 - **Groq**: `groq/compound`, `groq/compound-mini`
-- **DeepSeek** (cheap): `deepseek-ai/DeepSeek-V3.2` via HuggingFace, direct API
-  `deepseek-chat`/`deepseek-reasoner`
+- **DeepSeek** (cheap, paid direct): `deepseek-v4-flash` (heavy default) and
+  `deepseek-v4-pro`. These are the entirety of the current DeepSeek-direct
+  catalog. Older `deepseek-chat`/`deepseek-reasoner`/`deepseek-v3.x` aliases
+  are EOL on the direct API; surviving free-tier appearances of v3.x are
+  third-party (OpenRouter, gateway).
 
 ### OpenCode (`opencode run --dangerously-skip-permissions`)
 
@@ -113,11 +216,11 @@ OpenCode supports provider/model selection via `--model` flag or config:
 ```json
 {
   "provider": {
-    "google": { "apiKey": "$GOOGLE_API_KEY" },
+    "gemini": { "apiKey": "$GEMINI_API_KEY" },
     "openrouter": { "apiKey": "$OPENROUTER_API_KEY" }
   },
   "agent": {
-    "build": { "model": "google/gemini-2.5-flash" }
+    "build": { "model": "gemini/gemini-2.5-flash" }
   }
 }
 ```
@@ -126,20 +229,24 @@ Available free: same models as pi when configured with matching providers.
 
 ### Gemini CLI (`gemini --yolo --prompt`)
 
-Only supports Google models. Free with `GEMINI_API_KEY` (same as
-`GOOGLE_API_KEY`). Requires `api-key` auth type — see [GEMINI.md](GEMINI.md) for
+Only supports Gemini models. Free with `GEMINI_API_KEY`. Requires `api-key` auth type — see [GEMINI.md](GEMINI.md) for
 the `rincon enable_gemini` fix.
 
 Available free: `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`.
 
 ### Claude Code (`claude --print --dangerously-skip-permissions`)
 
-Requires Anthropic API key (paid). No free tier. Works with subscription
-credentials but not viable for unattended free-tier usage.
+Uses Claude's own local subscription/web credentials in common setups.
+`ANTHROPIC_API_KEY` is a separate paid API route and should not be
+treated as equivalent to a Claude Pro subscription. Good for users who
+already have Claude subscription auth, but not a free API route.
 
 ### Codex (`codex exec --ephemeral`)
 
-Requires OpenAI API key (paid). No free tier.
+Uses Codex/OpenAI local web-style auth in common setups. `OPENAI_API_KEY`
+is a separate paid API route and may be absent even when Codex works.
+Good for users who already have the subscription-backed CLI, but not a
+free API route.
 
 ### llm (Simon Willison)
 
@@ -185,13 +292,61 @@ Available free plugins:
 
 | Plugin | Provider | Free models |
 |--------|----------|-------------|
-| `llm-gemini` | Google | All Gemini free tier models |
+| `llm-gemini` | Gemini | All Gemini free tier models |
 | `llm-openrouter` | OpenRouter | All `:free` models |
 | `llm-groq` | Groq | Compound, Compound Mini |
 | `llm-deepseek` | DeepSeek | Paid but cheap ($0.14/$0.28 per 1M) |
 
 Keys are stored via `llm keys set <provider>` or read from environment variables
-(`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, etc.).
+(`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, etc.).
+
+### What `llm` can and cannot tell us
+
+`llm` is useful for provider discovery, but it is not a complete free-tier
+catalog by itself.
+
+What it can tell us reliably:
+
+- which plugins are installed: `llm plugins`
+- which provider/model routes are registered: `llm models`
+- for OpenRouter specifically, richer model metadata via:
+
+```sh
+llm openrouter models --free --json
+```
+
+That OpenRouter JSON includes fields such as:
+
+- model ID
+- context length
+- max completion tokens (`top_provider.max_completion_tokens`)
+- supported parameters
+- zero pricing for `:free` models
+- expiration date for promotional free models when OpenRouter exposes one
+
+What it does **not** reliably tell us:
+
+- provider-wide daily quotas
+- provider-wide RPM/TPM/RPD account limits
+- whether a limit is per account, per organization, or per model
+- stable benchmark quality rankings across providers
+
+In practice:
+
+- use `llm` to enumerate models and inspect route-level metadata
+- use provider docs and curated reference docs for quotas and policy
+- treat `llm` as a probe, not the canonical source for free-tier economics
+
+### `openrouter/free` in `llm`
+
+`llm-openrouter` can route through `openrouter/free` the same way it routes to
+named OpenRouter models. This is useful when free-tier continuity matters more
+than exact model identity.
+
+The tradeoff is that the upstream router may choose different backing models
+over time, so requested-vs-resolved model truth becomes softer. For Rincon,
+that makes `openrouter/free` a good bounded fallback or manual override, but
+not the universal default for every OpenRouter-backed route.
 
 For Rincon, llm is the right choice when a task is text-only and doesn't need
 tool execution or file system access: code review, misspelling checks, pattern
@@ -205,24 +360,36 @@ exhausted.
 
 ### API keys needed
 
+Rincon never ships or proxies keys. Each user supplies their own credentials in
+their environment; Rincon reads them via the `key_env` field declared in
+`internal/provider/providers.config`. Free tiers below cost the user nothing
+beyond signup.
+
+
+
 | Key | Cost | Where |
 |-----|------|-------|
-| `GOOGLE_API_KEY` | Free | [aistudio.google.com](https://aistudio.google.com) |
+| `GEMINI_API_KEY` | Free | [aistudio.google.com](https://aistudio.google.com) |
 | `OPENROUTER_API_KEY` | Free | [openrouter.ai](https://openrouter.ai) |
 | `GROQ_API_KEY` | Free | [console.groq.com](https://console.groq.com) |
 | `DEEPSEEK_API_KEY` | Pay-per-use | [platform.deepseek.com](https://platform.deepseek.com) |
+| `ZAI_API_KEY` | Cheap/free subscription-dependent route | Z.ai account |
+| `AI_GATEWAY_API_KEY` | $5/month free credits, then pay-as-you-go | Vercel AI Gateway |
 
-All four are independent. Register for all of them; Rincon uses fallback chains.
+These are independent from subscription-backed Claude/Codex auth. Register
+for the API routes you want Rincon to exercise; use subscription-backed
+CLIs where their local auth is already available.
 
 ### Harness priority
 
 | Priority | Harness | Model | Cost | Best for |
 |----------|---------|-------|------|----------|
 | 1 | pi or opencode | Gemini 2.5 Flash | Free | General tasks, large context |
-| 2 | pi or opencode | Nemotron 3 Super (`:free`) | Free | Coding, reasoning |
-| 3 | pi or opencode | groq/compound | Free | Fast short responses |
-| 4 | pi or opencode | DeepSeek V4 Flash | ~$0.01/task | Overflow, heavy reasoning |
-| 5 | llm | Gemini 2.0 Flash Lite | Free | Simple text analysis |
+| 2 | aider-ask or llm | Mistral Large / Groq Llama 3.3 | Free/experiment | Consistent Tier A text routes |
+| 3 | pi or opencode | Nemotron 3 Super (`:free`) | Free | Coding, reasoning |
+| 4 | pi or opencode | groq/compound | Free | Fast short responses |
+| 5 | pi or opencode | DeepSeek V4 Flash | ~$0.01/task | Overflow, heavy reasoning |
+| 6 | llm | Gemini 2.0 Flash Lite | Free | Simple text analysis |
 
 ### Fallback strategy
 
@@ -288,7 +455,7 @@ cat src/auth.go | llm -m gemini-2.5-flash \
 **Issue triage** — needs `gh` tool access, full agent required:
 
 ```sh
-opencode run --dangerously-skip-permissions --model google/gemini-2.5-flash \
+opencode run --dangerously-skip-permissions --model gemini/gemini-2.5-flash \
   "Use gh to list open issues for rickhull/rincon. Categorize them by type."
 ```
 
@@ -303,7 +470,7 @@ opencode run --dangerously-skip-permissions --model google/gemini-2.5-flash \
 | Tool execution (`gh`, shell) | **pi** or **opencode** | Agents have tool use |
 | Repo-wide search | **pi** or **opencode** | Agents can grep/find |
 | Multi-step reasoning | **pi** or **opencode** | Agents chain tool calls |
-| Google-only, no setup | **gemini** CLI | Native Google support |
+| Gemini-only, no setup | **gemini** CLI | Native Gemini support |
 
 ## Cost estimation
 

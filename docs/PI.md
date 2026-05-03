@@ -1,5 +1,99 @@
 # Pi Coding Agent as a Rincon Harness
 
+## Role
+
+Pi is Rincon's **default agentic harness** as of the Stair 3 Phase 3a
+verdict (2026-04-28). The decision is structural, not performance-based:
+pi exposes the right knobs to slim itself for whatever shape a Rincon
+capability needs, while dirac and Cline (its upstream) cannot. See
+`docs/HARNESS_COMPARISON.md` for the side-by-side.
+
+What earned pi the role:
+
+- `--no-tools` for Tier A pipe-shaped capabilities (no tool layer at all).
+- `--tools <allowlist>` for Tier B navigation (e.g. `read,grep,find,ls`).
+- `--system-prompt <text>` and `--append-system-prompt` for full prompt
+  control when capability prompts move to that mode.
+- `--no-skills`, `--no-extensions`, `--no-context-files` to drop the
+  ambient bloat that auto-loads otherwise.
+- A genuinely small default system prompt (~1KB; see "Default system
+  prompt" below).
+
+### Correction to prior staircase notes
+
+Earlier `docs/planning/STAIRCASE.md` text referred to pi having a
+"~32K system prompt" that broke free-tier and small-model routes.
+That framing was **wrong as a property of pi itself**. The 32K
+figure was pi-with-skills-and-extensions-and-project-context loaded
+ambiently. Pi's bare default prompt is ~1KB, controlled by the
+flags above. Sideways Stair S1 ("pi prompt slimming or demotion")
+is therefore resolved without further work — the slimming is a
+flag flip, and demotion is reversed: pi is now promoted.
+
+## Default system prompt
+
+Source: `dist/core/system-prompt.js` in the installed pi package
+(`buildSystemPrompt`). The default prompt — with no `--system-prompt`
+override, no skills, no extensions, no project context files — is
+roughly:
+
+```
+You are an expert coding assistant operating inside pi, a coding
+agent harness. You help users by reading files, executing commands,
+editing code, and writing new files.
+
+Available tools:
+- <tool>: <one-line snippet>
+  ...
+
+In addition to the tools above, you may have access to other custom
+tools depending on the project.
+
+Guidelines:
+- Prefer grep/find/ls tools over bash for file exploration (faster,
+  respects .gitignore)
+- Be concise in your responses
+- Show file paths clearly when working with files
+
+Pi documentation (read only when the user asks about pi itself, ...):
+- Main documentation: <readme path>
+- Additional docs: <docs path>
+- Examples: <examples path>
+- ... [pi self-help pointers]
+
+Current date: YYYY-MM-DD
+Current working directory: /path
+```
+
+Sources of growth (each is opt-in or auto-attached unless suppressed):
+
+- `--system-prompt <text>` — replaces the default entirely.
+- `--append-system-prompt <text>` — adds (text or file).
+- Project context files (e.g. `AGENTS.md`, `CLAUDE.md`) — auto-loaded
+  unless `--no-context-files`.
+- Skills — auto-discovered unless `--no-skills`.
+- Extensions — auto-discovered unless `--no-extensions`.
+
+For Rincon's bounded, single-shot capabilities the right starting
+posture is everything-off: `--no-skills --no-extensions
+--no-context-files`. Layer back in only what a specific capability
+needs.
+
+## Rincon harness variants
+
+Three pi-based harness entries are registered in
+`internal/harness/harness.go`:
+
+| Harness | Flags | Shape |
+|---|---|---|
+| `pi` | `--no-session --print --tools {pi_tools} --model {model} {prompt_file}` | Original; `pi_tools` resolves from capability tool list |
+| `pi-ask` | `--no-session --print --no-skills --no-extensions --no-tools --model {model} {prompt_file}` | Tier A pipe; no tool layer |
+| `pi-nav` | `--no-session --print --no-skills --no-extensions --tools {pi_tools} --model {model} {prompt_file}` | Tier B navigation; minimal tool set |
+
+`pi-ask` parallels `aider-ask`: input is supplied by Rincon, output is
+text, no tools needed. `pi-nav` parallels `aider-nav`: read-only repo
+walk, structured output, tool layer is the value-add.
+
 ## Installation
 
 ```sh
@@ -10,7 +104,7 @@ Authenticate by exporting an API key:
 
 ```sh
 export ANTHROPIC_API_KEY=sk-ant-...
-# or: export OPENAI_API_KEY=..., GOOGLE_API_KEY=..., etc.
+# or: export OPENAI_API_KEY=..., GEMINI_API_KEY=..., etc.
 ```
 
 ## Execution Modes
@@ -80,7 +174,7 @@ settings, and events.
 | `--no-context-files` | Skip AGENTS.md/CLAUDE.md context file loading |
 | `--system-prompt <text>` | Replace default system prompt |
 | `--append-system-prompt <text>` | Append to system prompt |
-| `--provider <name>` | LLM provider (anthropic, openai, google, etc.) |
+| `--provider <name>` | LLM provider (anthropic, openai, gemini, etc.) |
 | `--model <pattern>` | Model ID or pattern (supports `provider/id`) |
 | `--thinking <level>` | Reasoning level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `--mode json` | JSON streaming output |
@@ -119,6 +213,24 @@ Control reasoning depth for models that support it:
 ```sh
 pi --print --no-session --thinking high "Debug this complex issue"
 ```
+
+## Model And Provider Routing
+
+Pi supports two equivalent CLI shapes:
+
+```sh
+pi --provider openrouter --model qwen/qwen3-coder:free
+pi --model openrouter/qwen/qwen3-coder:free
+```
+
+Rincon uses the second form and passes the qualified `{model}` token. Pi's
+task model resolver recognizes the provider prefix, routes to that provider,
+and resolves the remaining native model ID under it.
+
+Do not infer task model parsing from `pi --list-models` search behavior.
+`--list-models qwen/qwen3-coder:free` matches the native OpenRouter ID,
+while `--list-models openrouter/qwen/qwen3-coder:free` may not; that search
+path is not the same as task `--model` parsing.
 
 ## Settings
 

@@ -129,6 +129,17 @@ opencode run --model openai/gpt-4o "Hello"
 opencode run --variant high "Debug this complex issue"
 ```
 
+OpenCode expects `--model` in `provider/model` form. For OpenRouter this
+means the provider prefix is part of the CLI model ID:
+
+```sh
+opencode run --model openrouter/qwen/qwen3-coder:free "Hello"
+opencode run --model openrouter/openrouter/free "Hello"
+```
+
+Rincon therefore passes the qualified `{model}` token to `opencode`, not
+the Dirac-style split `{provider_slug}` / `{provider_model}` pair.
+
 ## Configuration
 
 Config files in order of precedence (later overrides earlier):

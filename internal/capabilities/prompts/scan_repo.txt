@@ -1,0 +1,32 @@
+Scan this repository for maintainability risks that can be found by reading
+source and documentation files. This is a read-only pass: do not edit files,
+create branches, run package managers, or make network requests.
+
+Focus on concrete findings that a maintainer can act on:
+
+- stale references to files, commands, providers, or behavior
+- TODO/FIXME notes that look urgent or abandoned
+- duplicated configuration or docs that are likely to drift
+- fragile scripts, commands, or defaults that could surprise users
+- missing tests around code that is clearly behavior-bearing
+
+Do not report broad style preferences. Do not invent issues from filenames
+alone. Prefer a short, high-confidence report over an exhaustive list.
+
+Output format:
+
+1. First line must be exactly: `Recommendation: create_issue` or `Recommendation: no_issue`
+2. Second line must be exactly: `Finding count: N`
+3. If the recommendation is `no_issue`, then `N` must be `0`, and you must stop there and output nothing else.
+4. If the recommendation is `create_issue`, then `N` must be greater than `0`, and you must follow with a markdown table using these columns:
+
+| file | area | finding | recommended follow-up |
+|---|---|---|---|
+
+Rules:
+- `file` must be a repository-relative path.
+- `area` should name the symbol, section, command, or config key when available.
+- `finding` must describe the concrete risk.
+- `recommended follow-up` must be a specific next action.
+- Keep findings high-confidence. Cap the table at 5 rows.
+- Be internally consistent: do not emit `create_issue` with `Finding count: 0`, and do not emit `no_issue` with any table rows.

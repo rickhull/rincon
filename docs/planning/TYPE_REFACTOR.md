@@ -25,19 +25,9 @@ open-ended provider input.
 
 ## Sequencing
 
-### Phase 1: Strong Enums — DONE
+### Phase 1: Strong Enums — DONE (2026-04-25)
 
-Implemented in `internal/cli/kinds.go` and `internal/cli/errors.go` and
-`internal/harness/harness.go`:
-
-- `ArtifactKind`, `StateKind`, `RunMode` — `internal/cli/kinds.go`
-- `ActionName`, `CLIName`, `ForgeKey` — `internal/cli/kinds.go`
-- `FatalCode` — `internal/cli/errors.go`
-- `OutcomeStatus` — `internal/harness/harness.go`
-- `Tier` — `internal/capabilities/catalog.go`
-
-Each has parse helpers at the boundary and `String()` methods. See also
-`docs/ARCHITECTURE.md` "Typed Enums" section.
+Promoted to `docs/ARCHITECTURE.md` "Typed Enums" section.
 
 ### Phase 2: Registry-Backed Identifiers (post-MVP)
 
@@ -96,23 +86,6 @@ Stop when the remaining items are clearly open-ended:
 
 If one of these later becomes a true bounded set, type it then. Do not preempt
 that decision now.
-
-## Candidate Types
-
-Likely useful Go types, in rough order:
-
-1. `FatalCode`
-2. `CLIName`
-3. `ActionName`
-4. `ForgeKey`
-5. `OutcomeStatus`
-
-Already-typed or currently typed equivalents:
-
-- `ArtifactKind`
-- `StateKind`
-- `RunMode`
-- ~~`HarnessName`~~ — removed. Harness is now config-driven from `.rincon.toml`.
 
 ## Acceptance Criteria
 

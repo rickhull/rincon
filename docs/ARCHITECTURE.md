@@ -94,8 +94,25 @@ internal/auth/
   jwt.go             GitHub App JWT and installation token minting
   setup.go           interactive GitHub App setup wizard
 
+internal/probe/
+  probe.go           typed Status (ok/missing/invalid/error), Result struct
+  binary.go          BinaryProbe — PATH lookup via exec.LookPath
+  network.go         NetworkProbe — DNS, TCP, HTTP reachability; injectable test vars
+  file.go            FileProbe — exists/readable/writable/executable checks
+  env.go             EnvProbe — presence-only env var check; value never read
+  key.go             KeyProbe — authenticated HTTP probe (bearer/x-api-key/query);
+                     ProviderKeyProbes map; ProbeForProvider()
+
 internal/diagnostics/
   diagnostics.go     local paths, systemd, tool availability
+  reachability.go    provider and forge endpoint reachability probes;
+                     level=network/auth/key/model; harnessSpecs expands
+                     multi-provider harnesses; groq and openrouter model-stage probes
+
+internal/provider/
+  providers.config   embedded provider metadata source (8 providers, key_env per entry)
+  metadata.go        provider catalog parsing and lookup (All, Lookup)
+  llm.go             LLMPluginPackage, LLMModelID, LLMKeyEnvMapping
 
 internal/forge/
   forges.config      embedded forge metadata source
@@ -104,10 +121,11 @@ internal/forge/
   resolve.go         forge/host/cli defaults from embedded metadata
 
 internal/harness/
-  harness.go         generic runner, embedded harness.toml loader, outcome writing
-  harness.toml       embedded default invocation catalog (claude/codex/gemini/llm/opencode/pi)
+  harness.go         generic runner, built-in harness defaults, outcome writing;
+                     applyLLMKeyEnv bridges standard API key vars to llm plugin vars
   do.go              `rincon do` execution path (catalog → harness → input → exec)
-  tokens.go          capability-derived token resolvers ({codex_sandbox}, {pi_tools}, {llm_model})
+  tokens.go          capability-derived token resolvers ({codex_sandbox}, {pi_tools},
+                     {community_model}, {llm_model}, {provider_slug})
   gemini.go          .gemini/settings.json read/write for headless auth
   prompts/           legacy `rincon run` task prompts (preamble + body)
 
@@ -119,7 +137,8 @@ internal/capabilities/
   lookup.go          by-name catalog lookup (FindEntry)
   prompt.go          embedded Tier A prompt loader (LoadPrompt)
   prompts/           embedded Tier A prompt templates (one .txt per Tier A capability)
-  probe.go           harness PATH probing and per-capability availability resolution
+  probe.go           harness availability via BinaryProbe; per-capability resolution
+  keys.go            provider key presence via EnvProbe (presence-only, value never read)
   report.go          rincon capabilities table output
 
 internal/git/
@@ -204,10 +223,10 @@ surface further without changing the CLI contract.
 - GitHub, GitLab, Forgejo/Codeberg, and Gitea operations currently use their
   respective CLIs rather than direct GraphQL/REST for issue and PR CRUD.
 - GitHub App token minting uses Go `net/http` and `crypto/rsa` directly.
-- Harness invocations are loaded from the embedded
-  `internal/harness/harness.toml` catalog and overlaid with any
+- Harness invocations are defined as Go struct literals in
+  `internal/harness/harness.go` and overlaid with any
   `[harness.<name>]` blocks in `.rincon.toml`. Override is wholesale
-  per name; see `docs/HARNESS_TOML.md`.
+  per name; see `docs/HARNESS_TUNING.md`.
 - Tier A capabilities ship with embedded prompt templates under
   `internal/capabilities/prompts/`; `rincon do <name>` composes prompt
   + prepared input and execs the resolved harness.

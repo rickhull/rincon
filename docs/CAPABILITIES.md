@@ -11,7 +11,7 @@ is loaded from `internal/capabilities/catalog.go` and intersected at
 runtime with the harnesses installed on PATH.
 
 Companion docs: `docs/AGENT_HARNESS.md` for the runner contract;
-`docs/HARNESS_TOML.md` for the harness invocation catalog.
+`docs/HARNESS_TUNING.md` for the harness invocation catalog.
 
 ## Tiers
 
@@ -24,8 +24,8 @@ need.
 | **B** | Tool-using, repo-navigating. Harness reads multiple files, follows imports, sometimes edits files. | `scan_repo`, `propose_fix`, `triage_issue` |
 | **C** | Meta / coordination. Recurring summaries built from forge state plus repo log; mostly Tier A in disguise. | `daily_digest`, `morning_briefing` |
 
-Tier A is the workhorse and the only tier with execution wiring as of
-the MVP-2 slate. Tier B and C entries exist in the catalog but their
+Tier A is the workhorse. Tier B is executable (promoted via scan_repo
+as the first proof). Tier C entries exist in the catalog but their
 execution path is post-MVP.
 
 ## Catalog v1
@@ -36,21 +36,26 @@ one-line `Summary`. The Go schema (`internal/capabilities/catalog.go`):
 
 ```go
 type Entry struct {
-    Name     string
-    Tier     Tier
-    Input    string   // none | file | files | diff | artifact
-    Output   string   // report | issue | pull_request | comment | none
-    Tools    []string // minimum tool set; nil for pipe-shaped Tier A
-    Priority []string // harness names, highest priority first
-    Summary  string
+    Name           string
+    Tier           Tier
+    Input          string   // none | file | files | diff | artifact
+    Output         string   // report | issue | pull_request | comment | none
+    Tools          []string // minimum tool set; nil for pipe-shaped Tier A
+    Priority       []string // harness names, highest priority first
+    TimeoutSeconds int      // optional per-capability hard timeout override
+    Summary        string
 }
 ```
+
+`TimeoutSeconds` is optional. When set, it is the hard timeout for that
+capability and takes precedence over the selected harness timeout. If it
+is unset, Rincon uses the harness timeout, then the CLI/default timeout.
 
 ### Tier A — pipe-shaped (9)
 
 | Capability | Input | Output | Summary |
 |---|---|---|---|
-| `review_file` | one file | report | Review a single file for bugs and clarity. |
+| `review_file` | one file | issue | Review a single file for bugs and clarity. |
 | `review_diff` | git diff | comment | Review a git diff for correctness and risk. |
 | `summarize_file` | one file | report | Summarize a single file in markdown. |
 | `commit_message` | git diff | report | Suggest a commit message for the staged diff. |
@@ -69,7 +74,7 @@ the harness.
 
 | Capability | Input | Output | Tool set |
 |---|---|---|---|
-| `scan_repo` | none | issue | read, grep, find, ls |
+| `scan_repo` | none | report | read, grep, find, ls |
 | `trace_config` | file | report | read, grep, find, ls |
 | `find_dead_code` | none | issue | read, grep, find, ls |
 | `triage_issue` | artifact | comment | read, grep, find, ls |
@@ -78,6 +83,21 @@ the harness.
 | `test_coverage_gaps` | none | issue | read, grep, find, ls |
 | `propose_fix` | file | pull_request | read, grep, find, ls, edit, write |
 | `housekeeping_pr` | none | pull_request | read, grep, find, ls, edit, write |
+
+`scan_repo` is the first promoted Tier B capability. Auto-resolution
+picks `pi-nav` (sweep-proven 5/5/5/5 on mistral-large-latest). Its
+prompt uses the same structured recommendation contract as
+`spelling_grammar`: `Recommendation: create_issue|no_issue`,
+`Finding count: N`, then a bounded findings table when `N > 0`. Rincon
+validates this contract before accepting the run as success.
+
+```sh
+rincon do name=scan_repo
+rincon do name=scan_repo model=mistral/mistral-large-latest
+```
+
+Other Tier B entries are executable but lack prompts; they surface as
+`STATE=broken` in `rincon capabilities` until their prompts are authored.
 
 ### Tier C — meta / coordination (3)
 
@@ -98,8 +118,8 @@ A capability declares how Rincon prepares its input. Five shapes:
 | `none` | Empty input; the agent walks the repo (Tier B) or runs from forge state alone (Tier C). |
 | `file` | Read the path from `cfg.File` and pipe contents into the prompt. |
 | `files` | Split `cfg.Files` on commas, read and concatenate with `--- file: <path> ---` markers. |
-| `diff` | Run `git diff <DiffBase>...<DiffHead>` (default `main...HEAD`) and pipe the result. |
-| `artifact` | Forge adapter fetch. Not yet implemented (Tier B+ post-MVP). |
+| `diff` | Run `git diff <DiffBase>...<DiffHead>` (default `<repo-default-branch>...HEAD`) and pipe the result. |
+| `artifact` | Forge adapter fetch (`Read()`). Reference supplied via `id=NUMBER`; forge coordinates resolved from `.rincon.toml`. Title, state, labels, URL, and body are formatted as the input. |
 
 The input is supplied by Rincon *before* the harness runs. This is what
 keeps Tier A pipe-shaped.
@@ -109,14 +129,19 @@ keeps Tier A pipe-shaped.
 | Channel | Behavior | Status |
 |---|---|---|
 | `report` | Print to stdout, write `outcome.json`. | implemented |
-| `issue` | Create or update a forge issue. | post-MVP (MVP-3) |
+| `issue` | Create or update a forge issue for successful Tier A runs. | implemented (minimum MVP-3 path) |
 | `pull_request` | Push branch, open or update PR. | post-MVP (MVP-3) |
-| `comment` | Post on a named artifact. | post-MVP (MVP-3) |
+| `comment` | Post on the artifact identified by `cfg.ID`. | implemented (no dedup; appends per run) |
 | `none` | Record outcome, no forge call. | implemented |
 
-For MVP-2, capabilities that declare a non-`report` output channel
-still run with implicit `report` — output goes to stdout and
-`outcome.json`. The forge-write path lands in MVP-3.
+Today the shipped forge-write path is intentionally narrow:
+
+- Tier A `issue` output is live
+- `comment` output is live (no dedup — every successful run appends a
+  new comment; the body carries a marker so a future stair can land
+  update-in-place once adapters grow `ListComments` / `UpdateComment`)
+- `pull_request` remains post-MVP
+- Tier C output writes remain planned
 
 ### Tool requirements
 
@@ -134,9 +159,9 @@ Tool requirements drive two capability-derived tokens at exec time:
 
 - `{pi_tools}` — comma-join of `Entry.Tools`, fed to `pi --tools`.
 - `{codex_sandbox}` — `workspace-write` if `Tools` ⊇ `{edit, write}`,
-  else `workspace-read`.
+  else `read-only`.
 
-See `docs/HARNESS_TOML.md` for the full token table.
+See `docs/HARNESS_TUNING.md` for the full token table.
 
 ### Permission posture
 
@@ -167,6 +192,9 @@ rincon do name=explain_test_failure files=test/foo_test.go,/tmp/fail.log
 rincon do name=spelling_grammar file=docs/CAPABILITIES.md
 rincon do name=doc_vs_code files=docs/CLI.md,internal/cli/cli.go
 rincon do name=review_diff diff_base=master
+rincon do name=scan_repo
+rincon do name=scan_repo model=mistral/mistral-large-latest
+rincon do name=triage_issue id=17
 ```
 
 ### Resolution flow
@@ -177,21 +205,88 @@ rincon do name=review_diff diff_base=master
    `capabilities.Probe()` walks `HarnessNames` resolving each binary on
    PATH, and `capabilities.ResolveEntry(entry, status)` intersects with
    `entry.Priority`. No harness available → `FATAL_ERROR_UNAVAILABLE`.
-3. **Prompt load.** `capabilities.LoadPrompt(name)` reads the embedded
+3. **Tier gate.** Tier A and Tier B entries are executable. Tier B
+   entries without authored prompts surface as `FATAL_ERROR_NOT_FOUND`.
+   Tier C invocation returns `FATAL_ERROR_UNSUPPORTED`.
+4. **Prompt load.** `capabilities.LoadPrompt(name)` reads the embedded
    template at `internal/capabilities/prompts/<name>.txt`.
-4. **Input preparation.** Dispatched on `entry.Input`. Missing required
+5. **Input preparation.** Dispatched on `entry.Input`. Missing required
    arg → `FATAL_ERROR_MISSING`; bad path → `FATAL_ERROR_NOT_FOUND`.
-5. **Composition.** `composed = prompt + input`. No preamble for `do`
+6. **Composition.** `composed = prompt + input`. No preamble for `do`
    (preamble is reserved for the legacy `rincon run` task path).
-6. **Harness invocation.** Looked up from the merged invocation catalog
-   (see `docs/HARNESS_TOML.md`). `stdin_from = "prompt"` pipes the
+7. **Harness invocation.** Looked up from the merged invocation catalog
+   (see `docs/HARNESS_TUNING.md`). `stdin_from = "prompt"` pipes the
    composed prompt; otherwise it goes to a temp file referenced via
    `{prompt_file}`.
-7. **Exec.** Capability-derived tokens are computed and substituted in
+8. **Exec.** Capability-derived tokens are computed and substituted in
    args. Hard timeout enforced.
-8. **Outcome.** Stdout printed to the user; `outcome.json` written
+9. **Outcome.** Stdout printed to the user; `outcome.json` written
    under `cfg.OutcomeDir` (default `.rincon/outcomes`) with
-   `capability=<name>`.
+   capability metadata plus `input_kind`, `input_ref`, and `input_hash`.
+10. **Forge write (issue-only, when declared).** Successful Tier A
+   capabilities that declare `output=issue` resolve forge config from
+   `.rincon.toml`, then create or update an issue using deterministic
+   title/body wrapping plus a hidden dedup marker. If the configured
+   label is missing, Rincon creates it first. See "Forge output:
+   issue-first" below for the contract.
+
+## Forge output: issue-first
+
+The shipped forge-write path is intentionally narrow: Tier A
+capabilities whose declared `Output` is `issue` produce one forge
+artifact per `(capability, input_hash, output)` tuple, idempotent on
+re-run.
+
+### Title
+
+Generated deterministically from capability + input reference:
+
+```text
+rincon: <capability> on <input_ref>
+```
+
+Example: `rincon: spelling_grammar on docs/CLI.md`. Long titles are
+normalized so file-shaped inputs use repo-relative paths and stay
+bounded.
+
+### Body
+
+The model summary is wrapped in a small Rincon-owned envelope, with a
+hidden HTML-comment dedup marker at the footer:
+
+```md
+Capability: <capability>
+Input: <input_ref>
+Harness: <harness>
+
+<model summary>
+
+<!-- rincon: capability=<name> input_hash=sha256:... output=issue -->
+```
+
+On update, Rincon preserves human-authored text outside the managed
+block and rewrites the Rincon-managed region in place.
+
+### Dedup key
+
+```text
+capability + input_hash + output
+```
+
+If an open issue with the same marker exists, Rincon updates it.
+Otherwise, it creates a new one. No close-and-replace behavior; no
+external state file.
+
+### No-findings suppression
+
+When a capability emits `Recommendation: no_issue` (or its prompt
+equivalent), Rincon suppresses issue creation entirely. See the
+prompt contract under `internal/capabilities/prompts/`.
+
+### Out of scope
+
+`comment` and `pull_request` outputs are post-MVP. Tier B / Tier C
+forge writes are post-MVP.
 
 ### CLI inputs
 
@@ -202,9 +297,10 @@ The `do` action accepts these keys on top of the standard set:
 | `name=` | Capability name. Required. |
 | `file=` | Single-file input (input shape `file`). |
 | `files=` | Comma-separated paths (input shape `files`). |
-| `diff_base=` | Base ref for diff input. Default `main`. |
+| `diff_base=` | Base ref for diff input. Default repo default branch. |
 | `diff_head=` | Head ref for diff input. Default `HEAD`. |
 | `harness=` | Override the chosen harness by name. Optional. |
+| `id=` | Forge artifact reference for `artifact` input shape (e.g. `id=42`). |
 
 ## Prompt templates
 
@@ -217,7 +313,10 @@ follows.", etc.) below which Rincon appends the prepared input.
 Loader: `capabilities.LoadPrompt(name)`. Missing prompt returns
 `FATAL_ERROR_NOT_FOUND` with `prompt=<name>`.
 
-Tier B and Tier C prompts are not yet authored.
+Tier B and Tier C prompts are authored incrementally. `scan_repo` is
+the first Tier B prompt. Other Tier B entries are cataloged but lack
+prompts; they surface as `STATE=broken` in `rincon capabilities`. Tier C
+prompts are not yet authored.
 
 ## Probing and `rincon capabilities`
 
@@ -225,15 +324,21 @@ Tier B and Tier C prompts are not yet authored.
 rincon capabilities
 ```
 
-Prints the full catalog with per-capability availability. Each row
-shows the tier, the count of installed harnesses that can satisfy the
-capability, the highest-priority installed one, and the full priority
-list filtered to installed harnesses.
+Prints the full catalog with per-capability execution state. Each row
+shows:
+
+- `STATE=runnable` for executable entries with an embedded prompt and at
+  least one installed harness
+- `STATE=no_harness` for executable entries whose prompt exists but no
+  preferred harness is installed
+- `STATE=planned` for entries that are cataloged but not yet executable
+- `STATE=broken` if an executable entry somehow lacks its embedded prompt
 
 `internal/capabilities/probe.go` walks `HarnessNames` (`claude`,
 `codex`, `gemini`, `llm`, `opencode`, `pi`) and resolves each binary
-on PATH using `diagnostics.CmdPath`. The resolution is purely
-PATH-based; provider-key probing is post-MVP.
+on PATH using `diagnostics.CmdPath`. The harness rollup is still
+PATH-based; the `STATE` column is what distinguishes runnable work from
+catalog-only entries.
 
 ## Permission matrix
 
@@ -250,7 +355,7 @@ For each capability, what does Rincon let the agent process do?
 | `explain_test_failure` | read | no | no | no | no | none |
 | `spelling_grammar` | read | no | no | no | no | (Rincon) |
 | `doc_vs_code` | read | no | no | no | no | (Rincon) |
-| `scan_repo` | read | no | no | no | no | (Rincon) |
+| `scan_repo` | read | no | no | no | no | none |
 | `trace_config` | read | no | no | no | no | (Rincon) |
 | `find_dead_code` | read | no | no | no | no | (Rincon) |
 | `triage_issue` | read | no | no | no | (prefetch) | (Rincon) |
@@ -281,5 +386,5 @@ edit/write distinction lands when Tier B execution ships in MVP-4.
 - `internal/capabilities/prompt.go` — embedded prompt loader
 - `internal/capabilities/report.go` — `rincon capabilities` table
 - `internal/harness/do.go` — `RunDo` execution path
-- `docs/HARNESS_TOML.md` — harness invocation catalog
+- `docs/HARNESS_TUNING.md` — harness invocation catalog
 - `docs/planning/CAPABILITIES.md` — open questions and post-MVP schema

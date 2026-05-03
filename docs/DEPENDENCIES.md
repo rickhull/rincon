@@ -144,6 +144,12 @@ Do not include optional runtime tools:
 - `codex`
 - `pi`
 - `gemini`
+- `llm`
+
+The same rule applies to `llm` provider plugins such as `llm-openrouter` or
+`llm-groq`: they may be useful for development-time probing or for users who
+explicitly choose the `llm` harness, but Rincon should not assume they are part
+of every runtime environment.
 
 The absence of these tools from `.mise.toml` is intentional. It prevents a
 developer checkout of Rincon from changing the user's forge or agent tooling.

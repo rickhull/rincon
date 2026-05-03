@@ -4,16 +4,16 @@ Status: the v1 catalog (21 entries) and Tier A execution shipped
 2026-04-25. Reference docs:
 
 - `docs/CAPABILITIES.md` — implemented catalog, schema, dispatch, prompts
-- `docs/HARNESS_TOML.md` — harness invocation catalog
+- `docs/HARNESS_TUNING.md` — harness invocation catalog
 - `docs/AGENT_HARNESS.md` — runner contract
 
-This doc tracks the open decisions that did not get committed when the
-catalog was implemented, the post-MVP capability schema, and the Tier
-B/C execution work that lands in MVP-4.
+This doc tracks the open capability decisions that still affect the
+near-term staircase. It is no longer the place to grow the catalog in
+the abstract.
 
 Companion: `MVP.md` (phased plan), `VISION.md` (north star).
 
-## Open Questions
+## Tight-Core Questions
 
 ### 1. `gh-read` carve-out vs prefetch
 
@@ -38,7 +38,20 @@ The alternative — granting the harness `subprocess` to run `git`
 itself — is rejected for now. Keeping the no-subprocess invariant for
 Tier A is what makes `llm` viable as a Tier A harness.
 
-### 3. Network as a capability flag vs harness flag
+### 3. First Tier B slice
+
+The question is no longer "what is the full Tier B design," but "which
+single Tier B capability should prove the next shape after forge output?"
+
+Candidates:
+
+- `triage_issue` — strongest forge fit, but needs `artifact` prefetch
+- `scan_repo` — simplest repo navigation shape
+- `propose_fix` — most ambitious, but highest implementation cost
+
+**Lean:** do not choose until Tier A forge output proves useful.
+
+### 4. Network as a capability flag vs harness flag
 
 Today network access is a harness-config decision (e.g. codex's
 `sandbox_permissions=["network"]`). If a capability declares
@@ -48,7 +61,7 @@ to schedule on harnesses that can't enforce a network boundary?
 **Lean:** capability-level flag, refuse on harnesses without
 enforcement. Lands when `dependency_audit` becomes real.
 
-### 4. Capability inputs schema
+### 5. Capability inputs schema
 
 Today the `do` action accepts a fixed set of input keys (`file=`,
 `files=`, `diff_base=`, `diff_head=`). A more declarative shape would
@@ -59,16 +72,16 @@ expected inputs.
 **Lean:** declared, simple types only (string, path, ref, int).
 Defer until the Tier B execution work surfaces a concrete need.
 
-### 5. Per-capability timeout
+### 6. Per-capability timeout
 
 Should each capability declare its own timeout, or inherit from
 harness? Tier A is short (≤2 min); Tier B `propose_fix` may need ≥10.
 
 **Lean:** per-capability override post-MVP, with sensible defaults
-per tier. See `HARNESS_TOML.md` planning §"Open Questions" item 2 for
+per tier. See `HARNESS_TUNING.md` planning §"Open Questions" item 2 for
 the resolution-order proposal.
 
-### 6. `review_file_to_issue` as a separate capability
+### 7. `review_file_to_issue` as a separate capability
 
 The vision listed `review_file_to_issue` as distinct from
 `review_file`. With output declared in the capability, two flavors are
@@ -79,13 +92,18 @@ every `report → issue` pair.
 (one summarizes, the other proposes a forge title). Add as needed
 during MVP-3 when forge-channel output ships.
 
-### 7. Where does `RINCON.md` get injected
+### 8. Where does `RINCON.md` get injected
 
 Always, or only when the capability opts in? Token cost vs context
 value. Tier A is most sensitive to token bloat.
 
 **Lean:** opt-in per capability, default off for Tier A, default on
 for Tier B. RINCON.md injection itself is post-MVP.
+
+## Deferred Schema Work
+
+Everything below is explicitly post-core. Keep it as a parking area, not
+as a driver of the current roadmap.
 
 ## Cost / Model Class
 
@@ -104,11 +122,10 @@ the acceptable class that has free quota remaining. This is what makes
 free tiers production-viable. Not implemented; lands when provider-key
 probing does (post-MVP).
 
-## Tier B / Tier C Execution (MVP-4)
+## Tier B / Tier C Execution (post-core)
 
-The v1 catalog declares 9 Tier B and 3 Tier C entries. They have
-catalog data but no prompt templates and no execution wiring beyond
-the shared `RunDo` skeleton.
+The catalog declares 9 Tier B and 3 Tier C entries. They have catalog
+data, but they should remain planned until the core loop earns them.
 
 ### Tier B prerequisites
 
@@ -126,7 +143,7 @@ the shared `RunDo` skeleton.
 - `git log` since-cutoff helper
 - Persistent "last cutoff" state (probably under `.rincon/state.json`)
 
-## Post-MVP Capability Schema
+## Post-Core Capability Schema
 
 When the open questions above stabilize, the schema converges on
 something like this (illustrative; not yet committed):
@@ -157,7 +174,8 @@ The schema becomes commit-able when:
 - The harness fit table is stable across two iterations
 - The permission matrix has no `maybe` cells
 
-We are not there yet. This doc is the place to iterate until we are.
+We are not there yet. Treat this as a parking area, not an active design
+target.
 
 ## Per-Harness Capability Card (planning notes)
 

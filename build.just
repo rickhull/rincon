@@ -17,3 +17,7 @@ debug:
 # Remove build artifacts.
 clean:
   rm -rf bin/
+
+# Reformat all .go files to Go standard (tabs). Run before commits/exports.
+gofmt:
+  gofmt -w cmd internal

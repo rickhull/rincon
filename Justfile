@@ -28,9 +28,13 @@ default: build::default test::default
 # Remove build artifacts.
 clean: build::clean
 
-# Format all Go source directories.
+# Format all Go source directories to standard Go tabs.
 fmt:
-  gofmt -w adapter cmd internal
+  gofmt -w cmd internal
+
+# Convert Go tabs to two spaces for agent edit compatibility.
+fmt-space: fmt
+  find cmd internal -name '*.go' -exec sh -c 'for f do awk '"'"'BEGIN { tab = sprintf("%c", 9) } { gsub(tab, "  "); print }'"'"' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done' sh '{}' +
 
 # Run one bounded agent task against a repository.
 run: build::default
@@ -50,4 +54,3 @@ uninstall:
   rm -f '{{user_bin_dir}}/rincon'
   rm -rf '{{install_dir}}'
   @printf 'Uninstalled.\n'
-

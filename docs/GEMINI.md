@@ -51,6 +51,8 @@ This checks `.gemini/settings.json` in the current directory:
 
 - If `security.auth.selectedType` is already `"gemini-api-key"`: prints confirmation, exits.
 - Otherwise: writes (or updates) `.gemini/settings.json` to set `"gemini-api-key"`, preserving other fields.
+- If `.gemini/settings.json` exists but is invalid JSON, Rincon fails
+  instead of overwriting it.
 
 The result is a committed file in the repo that ensures Gemini uses the API key
 in any checkout or worktree.

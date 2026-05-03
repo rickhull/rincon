@@ -11,18 +11,8 @@ harness invocation from a name. Two entry points share the runner:
   `cfg.Harness`, execs.
 
 No per-harness Go code ships in Rincon. Each harness is a TOML
-invocation template — see `docs/HARNESS_TOML.md` for the catalog
+invocation template — see `docs/HARNESS_TUNING.md` for the catalog
 format.
-
-The harness is Rincon's execution layer for async delegation. Each run
-is a self-contained task: the agent starts, does bounded work, and
-exits. The human reviews the outcome later. Tasks are not interactive —
-they are scheduled and forgotten until the result is ready.
-
-Companion docs: `docs/CAPABILITIES.md` for the capability catalog;
-`docs/HARNESS_TOML.md` for the harness invocation catalog;
-`docs/HARNESS_APPENDIX.md` for detailed flows, outcome states, and
-scenarios.
 
 ## Harness contract
 
@@ -43,14 +33,15 @@ Any harness is compatible when it:
 
 Harness invocations live in two layers:
 
-- **Embedded defaults** at `internal/harness/harness.toml`, shipped in
-  the binary. Six entries today: `claude`, `codex`, `gemini`,
-  `opencode`, `pi`, `llm`.
+- **Built-in defaults** in `internal/harness/harness.go` as Go struct
+  literals. Eight primary entries: `claude`, `codex`, `gemini`,
+  `opencode`, `pi`, `pi-ask`, `pi-nav`, `llm`. Three aider variants:
+  `aider-ask`, `aider-nav`, `aider-edit`.
 - **Per-repo overrides** in `.rincon.toml` as `[harness.<name>]`
   blocks. An override replaces the embedded entry wholesale.
 
 A minimal `.rincon.toml` does not need any `[harness.*]` block at all
-— Rincon falls back to the embedded defaults.
+— Rincon falls back to the built-in defaults.
 
 ```toml
 # Override claude's default invocation in this repo only
@@ -61,7 +52,7 @@ timeout_seconds = 600
 ```
 
 `{prompt_file}` and `{repo_path}` are substituted at exec time. See
-`docs/HARNESS_TOML.md` for the full schema and token table.
+`docs/HARNESS_TUNING.md` for the full schema and token table.
 
 ### Network access
 
@@ -93,11 +84,22 @@ rincon do name=review_file file=internal/adapter/gh.go
 ```
 
 `run check` resolves the harness by name from the merged catalog and
-confirms the binary is on PATH.
+confirms the binary is on PATH. It is a binary-availability probe, not
+a full "this harness will successfully run here" smoke test.
 
 `run` reads the prompt from `internal/harness/prompts/<task>.txt`,
 resolves the harness, substitutes args, execs with timeout, captures
 stdout/stderr and `git status`, then writes outcome JSON.
+
+Rincon classifies provider failures from the run transcript, not only
+from process exit status. Some harnesses, notably Aider through LiteLLM,
+can print provider errors such as rate limits or temporary DNS failures
+to stdout and still exit `0`. Those runs are recorded as
+`retryable_failure` with `failure_class=capacity` or
+`failure_class=quota` rather than `success`. Classification runs on
+stdout first; stderr is consulted only when the exit code is nonzero
+and stdout gave no signal, so harness banner noise on a healthy run
+does not downgrade it.
 
 `do` follows the capability dispatch flow described in
 `docs/CAPABILITIES.md`: catalog lookup, harness selection via
@@ -113,24 +115,36 @@ Every run emits JSON to the outcome directory (default
 {
   "status": "success|timeout|retryable_failure",
   "work_item_id": "",
+  "harness": "llm",
   "command": "pi",
-  "model": "claude-sonnet",
+  "model": "qwen/qwen3-coder:free",
   "repo": "OWNER/REPO",
   "task": "review_file",
   "capability": "review_file",
-  "summary": "agent stdout and stderr",
+  "output": "report|issue",
+  "summary": "agent stdout (stderr excluded)",
+  "input_kind": "file|files|diff|none",
+  "input_ref": "docs/README.md",
+  "input_hash": "sha256:...",
+  "artifact_id": "123",
+  "artifact_url": "https://github.com/OWNER/REPO/issues/123",
+  "duration_seconds": 18.2,
+  "stdout_bytes": 2143,
   "exit_code": 0,
   "timed_out": false,
+  "failure_class": "capacity|quota|invocation",
   "git_status": ["M file.go", "A new_file.go"]
 }
 ```
 
-`capability` is set when the run came through `rincon do`; the
-legacy `rincon run` path leaves it empty. `git_status` is
-`git status --porcelain` output — the authoritative signal for
-whether work happened. `timed_out` indicates whether Rincon killed
-the process. `command` names the binary from the resolved
-`[harness.<name>].command`.
+`capability`, `output`, `input_kind`, `input_ref`, and `input_hash`
+are set by the capability path. The legacy `rincon run` path leaves
+those capability-specific fields empty. `harness` is the resolved
+harness name; `command` is the binary from the resolved
+`[harness.<name>].command`. `git_status` is `git status --porcelain`
+output — the authoritative signal for whether work happened.
+`artifact_id` and `artifact_url` are set when Rincon lands a forge
+artifact. `timed_out` indicates whether Rincon killed the process.
 
 ## Prompt composition
 
@@ -149,6 +163,8 @@ For `rincon run`: `composed = preamble + task_file_content`.
 
 For `rincon do`: `composed = capability_prompt + prepared_input`. The
 preamble is not prepended — capability prompts are self-contained.
+Only Tier A and Tier B capabilities are executable in the shipped path.
+Tier C remains post-MVP.
 
 Composition writes to a temp file referenced via `{prompt_file}` in
 the harness args. For harnesses with `stdin_from = "prompt"` (the
@@ -168,18 +184,23 @@ inputs with no LLM calls.
 
 ## Supported harnesses
 
-No harness ships per-harness Go code. Each harness is a TOML
-invocation template in `internal/harness/harness.toml`. Six are
-shipped by default:
+No harness ships per-harness Go code. Each harness is a struct literal
+in `internal/harness/harness.go`. Eight primary harnesses plus three
+aider variants are shipped by default:
 
 | Harness | Notes |
 |---------|-------|
-| `pi` | Tightest reproducibility; explicit tool allowlist via `{pi_tools}` |
+| `pi` | Explicit tool allowlist via `{pi_tools}` |
+| `pi-ask` | `--no-tools --no-skills --no-extensions` for Tier A pipe |
+| `pi-nav` | `--tools read,grep,find,ls --no-skills --no-extensions` for Tier B nav |
 | `codex` | Real sandbox via `{codex_sandbox}`; best structured output |
 | `claude` | Requires curated `.claude/settings.json` |
 | `gemini` | `--yolo --prompt-file` headless mode; CLI in flux |
 | `opencode` | Open-source; generic contract sufficient |
 | `llm` | Pipe-shaped only (Tier A); `stdin_from = "prompt"` |
+| `aider-ask` | `--edit-format ask --map-tokens 0 --no-git` for Tier A pipe |
+| `aider-nav` | `--edit-format ask` for Tier B read-only nav |
+| `aider-edit` | Default aider invocation for Tier B edit |
 
-Adding a new harness is a TOML block plus docs — no backend churn.
-Override or extend via `[harness.<name>]` in `.rincon.toml`.
+Adding a new harness is a Go struct literal plus docs — no backend
+churn. Override or extend via `[harness.<name>]` in `.rincon.toml`.

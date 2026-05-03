@@ -147,3 +147,206 @@ future structural changes, decide upfront whether backward compat is needed:
 if the tool is not yet in wide use, clean breaks are simpler and avoid alias
 maintenance debt. If users depend on existing names, plan a deprecation cycle
 with explicit removal milestone.
+
+---
+
+## Stair 0: route truthfulness gap (G-009) confirmed and narrowed
+
+Climbed 2026-04-28. Ran `spelling_grammar` smoke tests against 6 of 8
+Tier A harnesses on `docs/CLI.md`:
+
+- `llm` — PASS (OpenRouter plugin now installed)
+- `gemini` — FAIL (transient 429; argv is correct)
+- `pi` — PASS
+- `aider` — PASS (2 findings, updated forge issue #13)
+- `opencode` — PASS with noise (spurious issue #14; new gap G-012)
+- `dirac` — TIMEOUT (no output after 3+ min; needs separate investigation)
+
+G-009 status narrowed from `open/P1` to `narrowed/P2`. Gemini stale-argv
+and llm plugin gaps are closed. Remaining issues are transient or tracked
+separately (G-012 for opencode).
+
+## Stair 0b: action surface proposal written
+
+Climbed 2026-04-28. Evaluated five Phase-1 "see" actions by running each
+against the current repo and comparing outputs side-by-side. Wrote
+`docs/planning/ACTION_SURFACE.md` with inventory, overlaps, friction,
+and reshape recommendation.
+
+Recommendation: prototype `rincon status` aggregator first; per-capability
+drill-down as follow-on; demote `tools` and `providers` to debug primitives.
+
+## S2 (VISION part): three surgical edits landed
+
+Climbed 2026-04-28. Fixed three known-stale spots in
+`docs/planning/VISION.md`:
+
+1. Harness probe list updated from 5 to 8 entries.
+2. Stale `just <harness>::<capability>` recipe paragraph replaced with
+   reference to embedded prompts in `internal/capabilities/prompts/`.
+3. `review_file` output column corrected from `report or issue` to
+   `report`.
+
+The S2 readiness-rollup question is subsumed by the `rincon status`
+proposal (Stair S4).
+
+## G-012: opencode spurious forge issue — closed
+
+Fixed two bugs in the issue-writer guard:
+
+1. `Outcome.Summary` was populated from `ExecResult.Output` (combined
+   stdout+stderr). Stderr content caused the parser to see extra
+   non-empty lines, setting `HasBody=true` and bypassing the guard.
+   Fix: added `ExecResult.Stdout` field; `Summary` now uses stdout-only.
+
+2. `hasNonEmptyLinesAfter(lines, 2)` counted all non-empty lines, not
+   just lines after the `Finding count:` header. Harnesses producing
+   commentary before the structured header (e.g. aider ask mode)
+   triggered the guard incorrectly. Fix: replaced with
+   `hasBodyAfterHeader(lines)`.
+
+## Stair 1: aider variants split — climbed
+
+Split the single `aider` harness entry into three named variants in
+`internal/harness/harness.go`:
+
+- `aider-ask`: `--edit-format ask --map-tokens 0 --no-git` for Tier A/C
+  pipe-shaped capabilities (no file demand, no repomap).
+- `aider-nav`: `--edit-format ask --no-git` for Tier B read-only
+  capabilities (repomap on, no edits).
+- `aider-edit`: current invocation (default coder, `--no-auto-commits`)
+  for Tier B edit capabilities.
+
+Bare `aider` retained as `aider-edit` for back-compat. Capability
+priority lists updated: Tier A/C → `aider-ask`, Tier B nav →
+`aider-nav`, Tier B edit → `aider-edit`.
+
+Added `binaryName()` in `probe.go` to resolve variant names to their
+underlying binary (e.g. `aider-ask` → `aider`), using prefix-before-
+hyphen convention to avoid import cycles with the harness package.
+
+Smoke-tested `aider-ask` on `spelling_grammar`: confirmed working.
+
+## Stair S5: per-capability timeout override — climbed
+
+Added optional `Entry.TimeoutSeconds` to the capability catalog and a
+single timeout resolver for `rincon do` / `rincon run`. Capability
+timeouts now override harness timeouts, which override the CLI/default
+timeout. Working docs updated in `docs/CAPABILITIES.md` and
+`docs/HARNESS_TUNING.md`.
+
+## Scan repo / harness contract hardening — climbed
+
+Promoted `scan_repo` as the first narrow Tier B executable slice, using
+report output while the route is proven. Added structured output
+validation for recommendation/count capability contracts and classified
+provider errors from combined stdout/stderr before accepting a harness
+run as success. Fixed the first concrete `scan_repo` finding:
+`WriteGeminiAuthType` now fails on invalid existing JSON instead of
+silently overwriting it, and creates `.gemini/` with mode `0700`.
+
+## Stair 3: dirac suitability sweep — climbed
+
+Evaluated dirac as a candidate default agentic harness. Phase 3a
+structural survey (`docs/HARNESS_COMPARISON.md`) showed pi has the
+right knobs (`--no-tools`, `--tools <allowlist>`, slim default
+prompt) while dirac cannot shed its tool layer. Phase 3b empirical
+sweep confirmed: pi-ask scored 5/5/5/5 on Tier A, pi-nav scored
+5/5/5/5 on Tier B (both on mistral-large-latest). Dirac failed on
+all tested routes (DB-001 malformed tool schema, DB-006 model
+substitution, DB-007 silent hang). Opencode shares DB-005 exit-code
+bug. Pi promoted as default for both tiers. Dirac demoted; not
+recommended for any Rincon capability until DB-001 and DB-006 are
+resolved upstream.
+
+Harness entries `pi-ask` and `pi-nav` added to
+`internal/harness/harness.go`. Sweep tooling: `share/scripts/judge.sh`
+and `share/scripts/harness-sweep.sh`.
+
+## Stair 5: scan_repo Tier B promotion — climbed
+
+Promoted `scan_repo` as the first documented Tier B capability.
+Changes:
+
+- Added `pi-ask` and `pi-nav` to `HarnessNames` in
+  `internal/capabilities/probe.go` so `ResolveEntry` can discover them.
+- Updated `scan_repo` priority list to prefer `pi-nav`, dropped `dirac`
+  (not viable). `scan_repo` now auto-resolves to `pi-nav` without
+  explicit `harness=` flag.
+- Promoted all Tier B in `IsExecutable` (was: only `scan_repo`
+  whitelisted). Other Tier B entries surface as `STATE=broken` in
+  `rincon capabilities` until their prompts are authored.
+- Updated `docs/CAPABILITIES.md` and `docs/AGENT_HARNESS.md` to
+  reflect Tier B promotion and the expanded harness table.
+
+## Stair 4: review_file issue-first promotion — climbed
+
+Promoted `review_file` from `Output=report` to `Output=issue` and
+adopted the `StructuredContract` recommendation/finding-count contract
+shared with `spelling_grammar` and `scan_repo`. Changes:
+
+- `internal/capabilities/catalog.go`: `review_file` flipped to
+  `OutputIssue` + `StructuredContract: true`.
+- `internal/capabilities/prompts/review_file.txt` rewritten to emit
+  `Recommendation: …` / `Finding count: N` headers plus a
+  `location | severity | finding | recommended fix` table. `severity`
+  is closed to `bug | risk | smell`, ordered bug-first.
+- `docs/CAPABILITIES.md` Tier A row updated (output `report` → `issue`).
+- Test fixtures updated: `lookup_test.go` expects `OutputIssue`;
+  `do_test.go` `TestRunDoStdinPipe` switched to `summarize_file` (no
+  contract) so the `cat` echo path stays valid.
+
+Route proven end-to-end via `pi-ask` + `mistral/mistral-large-latest`:
+contract validated, dedup marker written, forge issue created on first
+run. Second issue-emitting Tier A capability now documented; the
+contract has three users (`spelling_grammar`, `scan_repo`,
+`review_file`) which is enough to call the shape stable.
+
+## Stair 7: artifact-input prefetch — climbed
+
+Implemented the `artifact` input shape for `rincon do`. Changes:
+
+- `internal/harness/do.go`: `prepareInput` `InputArtifact` branch now
+  calls a new `prepareArtifactInput` helper that reuses
+  `applyRepoForgeConfig` + `forge.ResolveDefaults` + `adapter.Read()`.
+  The fetched artifact's title, state, labels, URL, and body are
+  formatted as the prompt input. Reference key is `cfg.ID` (CLI
+  `id=NUMBER`); kind defaults to `issue` and is overrideable via the
+  existing `artifact=` setter.
+- `internal/capabilities/prompts/triage_issue.txt`: first prompt for
+  the artifact-input shape. Emits `## Triage` / `## Repo evidence` /
+  `## Suggested next step` with a closed set of next-step labels.
+- `docs/CAPABILITIES.md`: input-shape row for `artifact` no longer
+  marked unimplemented; `id=` documented in the `do` CLI input table;
+  example added.
+
+Route proven end-to-end via `pi-nav` + `mistral/mistral-large-latest`
+on a real forge issue: prefetch read the issue body, harness walked
+the repo with tools, and produced a triage comment to stdout. Output
+channel `comment` is still post-MVP — Rincon prints the comment but
+does not post it; that lands in Stair 6.
+
+## Stair 6: comment output channel — climbed
+
+Wired the `comment` forge output. Changes:
+
+- `internal/harness/do.go`: `maybeWriteForgeOutput` now dispatches on
+  `entry.Output`. Issue path extracted to `writeForgeIssue`; new
+  `writeForgeComment` path requires `cfg.ID`, reuses
+  `applyRepoForgeConfig` + `forge.ResolveDefaults`, defaults artifact
+  kind to `pull_request` (overrideable via `artifact=issue`), and posts
+  via `adapter.Comment()`. Body is formatted by
+  `managedForgeCommentBody` with the same hidden marker the issue path
+  uses.
+- `docs/CAPABILITIES.md`: forge-output section updated; output-channel
+  table flips `comment` to "implemented (no dedup)".
+
+Route proven: `triage_issue id=17` via `pi-nav` +
+`mistral/mistral-large-latest` posted a triage comment to issue #17.
+End-to-end now: artifact prefetch (Stair 7) → harness walk → Rincon
+posts the comment.
+
+Not done: dedup. Every successful run appends a new comment. The body
+carries the rincon marker so a future stair (split out as 6c) can add
+`ListComments` / `UpdateComment` to adapters and update in place. PR
+output remains as Stair 6b on the main spine.

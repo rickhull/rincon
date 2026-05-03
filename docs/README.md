@@ -15,9 +15,10 @@ running. When code changes, update the corresponding doc.
 Current working docs:
 
 - `ARCHITECTURE.md` — Go dispatch flow, package layout, build/test entry points
+- `DATA_MODEL.md` — capability/harness/provider/auth/model/endpoint chain
 - `CLI.md` — action enumeration, argument keys, dispatch notes
 - `CAPABILITIES.md` — capability catalog, `rincon do` dispatch, prompt templates, permission matrix
-- `HARNESS_TOML.md` — embedded harness invocation catalog, schema, brace-token substitution
+- `HARNESS_TUNING.md` — built-in harness defaults, schema, brace-token substitution, per-repo overrides
 - `AGENT_HARNESS.md` — generic runner, harness contract, invocation, outcome shape
 - `HARNESS_PROPOSAL.md` — accepted proposal: pivot to config-driven generic runner, architecture, open decisions
 - `HARNESS_APPENDIX.md` — detailed flows, outcome states, scary pathways, robustness principles, Alice example
@@ -25,7 +26,10 @@ Current working docs:
 - `GITEA.md` — Gitea auth flow, `tea` adapter notes
 - `GITHUB.md` — GitHub App auth, setup, commands
 - `GITLAB.md` — GitLab auth flow, `glab` adapter notes
-- `GEMINI.md`, `OPENCODE.md`, `PI.md`, `FREE_TIER.md` — per-harness and free-tier reference notes
+- `LLM_SETUP.md` — `llm` CLI provider plugin layout, install command, env vars, verification
+- `AIDER.md`, `DIRAC.md`, `GEMINI.md`, `GROQ.md`, `MISTRAL.md`, `OPENCODE.md`, `PI.md`, `VERCEL.md`, `FREE_TIER.md` — per-harness/provider and free-tier reference notes
+- `DIRAC_BUGS.md` — compiled dirac issues for triage and possible upstream filing
+- `HARNESS_COMPARISON.md` — structural comparison of dirac/pi/opencode (Stair 3 Phase 3a output)
 - `GO_LOG.md` — shell-to-Go absorption log
 - `TERMINOLOGY.md` — glossary of forge, artifact, harness terms
 - `PROPOSAL_LOG.md` — append-only historical implementation log
@@ -38,6 +42,13 @@ Current working docs:
 `docs/planning/` holds forward-looking material: designs, proposals, and plans
 for work not yet implemented. These files may intentionally describe older or
 future shapes.
+
+Current planning anchors:
+
+- `planning/MVP.md` — remaining phased roadmap
+- `planning/VISION.md` — north-star product shape
+- `planning/PLAY_TESTING.md` — field-trial protocol for `rincon do`
+- `planning/STAIRCASE.md` — active staircase and gap tracker for next work
 
 ## Dissolve / Absorb
 

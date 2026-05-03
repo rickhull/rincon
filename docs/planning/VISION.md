@@ -1,8 +1,8 @@
-# Rincon Vision (First Draft)
+# Rincon Vision
 
-Status: working draft, intended to iterate. Stage 1 of three: vision →
-formal plan → execution. This doc describes the mountaintop and the
-stair-stepped ascent to it.
+Status: active working draft, tightened after MVP-2. This doc keeps the
+north star visible, but it now centers the currently believable staircase
+rather than the full speculative menu.
 
 ## North Star
 
@@ -10,7 +10,7 @@ Rincon is an async, human-scale orchestrator for coding agents. It runs
 the user's installed harnesses against the user's repos, on the user's
 schedule, using the user's credentials and rate limits. It ships a catalog
 of pre-baked **capabilities** — named intents like *review a file* or
-*trace a config back to its source* — that meet the user where they are.
+*summarize a diff* — that meet the user where they are.
 The user steers Rincon through `.rincon.toml` (structured config) and
 `RINCON.md` (an agent log and free-form guidelines). The forge — issues,
 PRs, comments — is the daily UX. The CLI is the operator surface.
@@ -18,6 +18,19 @@ PRs, comments — is the daily UX. The CLI is the operator surface.
 Async is the load-bearing assumption. Patience is free, so free-tier
 providers and rate-limited models are first-class. Coverage compounds while
 the human sleeps.
+
+## The Tight Core
+
+The believable core is now narrower than the earlier draft implied:
+
+- a built-in capability catalog
+- truthful capability discovery on this machine
+- Tier A execution through `rincon do`
+- report-only output (`stdout` + `outcome.json`)
+- play-testing to decide whether outputs are worth landing on the forge
+
+Everything else is subordinate to that core. If a feature does not make
+the Tier A loop clearer, safer, or more useful, it is not on the next stair.
 
 ## The Forge Is the Interaction Point
 
@@ -100,25 +113,16 @@ metadata is embedded today (`internal/forge/forges.config` precedent).
 Capabilities are TOML-shaped and live in a known location under
 `internal/capabilities/`.
 
-The catalog is opinionated. It covers the obvious intents:
+The catalog is opinionated. Right now the important distinction is not
+"how many ideas fit in the catalog," but "which entries are genuinely
+part of the near-term product surface." The answer today is:
 
-- `review_file` — review a single file, produce a report
-- `review_file_to_issue` — same, output is a forge issue (deduped)
-- `scan_repo` — find files of interest matching a declared filter
-- `trace_config` — pick a config or task file, trace every entry back
-  through source code (analysis only)
-- `propose_fix` — open a PR fixing a single named concern in a single file
-- `triage_issue` — read an open issue, post a comment with analysis
+- Tier A is the shipped and playable core.
+- Tier B is planned work for after forge output proves worthwhile.
+- Tier C is even further out and should not steer near-term design.
 
-This list is illustrative for the vision; the formal plan will lock the v1
-catalog.
-
-#### Capability Catalog (v1 brainstorm)
-
-The slate below is the working brainstorm. It is organized into three tiers
-by what shape of harness can satisfy it. The six capabilities in the
-"Catalog" subsection above are the cross-tier subset chosen as the v1
-implementation slate; the rest is the menu we might grow into.
+The full catalog can stay larger than the current core, but the roadmap
+should not pretend those entries are equally real.
 
 **Tier A — `llm`-friendly.** Pipe-shaped: 1–3 files in, text or markdown
 out, no tool use, no repo navigation. Runs on free-tier providers (Gemini
@@ -127,7 +131,7 @@ also do these — they just don't *need* tools.
 
 | Capability | Input | Output |
 |---|---|---|
-| `review_file` | one file | report or issue |
+| `review_file` | one file | report |
 | `review_diff` | git diff of branch / commit range | PR comment |
 | `summarize_file` | one file | markdown summary |
 | `commit_message` | staged diff | suggested message |
@@ -163,12 +167,14 @@ cross-cutting summaries.
 | `stale_issue_check` | issues with no activity in N days → flag |
 | `morning_briefing` | open issues + PRs assigned to user → comment |
 
-Stubs of these capabilities exist as `just <harness>::<capability>` recipes
-across `claude.just`, `codex.just`, `gemini.just`, `opencode.just`,
-`pi.just`, and `llm.just` — useful for eyeballing what each looks like per
-harness before committing to a Go-side schema.
+Prompt templates for Tier A capabilities live in
+`internal/capabilities/prompts/`, embedded at build time. The earlier
+`just <harness>::<capability>` recipes have been replaced by the Go-side
+catalog and runner.
 
 ### Overlay
+
+Status: post-core. Useful, but not on the immediate staircase.
 
 The user can modify or extend the catalog without forking Rincon. The
 overlay is data, not code.
@@ -194,11 +200,9 @@ Two operations are supported:
 - **extend** — define a new capability by inheriting from a catalog one and
   layering changes on top
 
-The merged result is the **catalog view**. It is what `rincon capabilities`
-shows and what `rincon do <name>` resolves against. The base catalog is
-read-only; the view is computed each invocation. There is no "merge
-conflict" because overrides are field-level and extension creates a new
-named entry.
+This remains a plausible direction, but it is not required to validate the
+current core. Keep it out of the critical path until Tier A play-testing
+and forge output settle.
 
 ### `.rincon.toml` vs `RINCON.md`
 
@@ -220,29 +224,18 @@ $ rincon capabilities
 
 Cross-references four sources to produce a single table:
 
-1. **Catalog view** (built-in catalog + user overlay, merged)
-2. **Local harness probe** — which of `claude`, `codex`, `gemini`, `pi`,
-   `opencode` are on PATH (extends `internal/diagnostics`)
+1. **Catalog view** (today: built-in catalog; later: built-in + overlay)
+2. **Local harness probe** — which of `aider`, `claude`, `codex`, `dirac`,
+   `gemini`, `llm`, `opencode`, `pi` are on PATH (extends
+   `internal/diagnostics`)
 3. **Provider-key probe** — which API keys are set (`ANTHROPIC_API_KEY`,
-   `GOOGLE_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
+   `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
    `DEEPSEEK_API_KEY`, etc.; the FREE_TIER.md list is the source)
 4. **Repo policy** — `.rincon.toml` `[forge]` and capability overlays
 
-For each capability in the view, output one of:
-
-- **available** — at least one (harness, model) tuple satisfies local +
-  policy. Show the chosen tuple.
-- **available with fallback** — the preferred tuple is unreachable, but a
-  lower-priority one works. Show what's preferred and what would actually
-  run.
-- **unavailable** — show *why* and *what would unlock it* ("install
-  `codex`", "set `GOOGLE_API_KEY`", "add `forge` to `.rincon.toml`",
-  "disabled by overlay").
-
-The "could be" hint is important: this is also the onboarding surface.
-
-A `--json` flag emits the same data structured, so wrappers and dashboards
-can consume it.
+Today the key requirement is simpler: the surface must clearly separate
+"runnable now" from "cataloged but planned." Anything richer than that is
+secondary.
 
 ## Execution Flow
 
@@ -250,20 +243,13 @@ can consume it.
 $ rincon do review_file file=internal/adapter/gh.go
 ```
 
-1. **Resolve.** Look up `review_file` in the catalog view. Apply repo
-   overlay. Pick the highest-priority (harness, model) tuple that is
-   currently available. If none, exit with a clear reason.
-2. **Stage.** Create a Rincon-owned branch from the default ref:
-   `rincon/review_file/<hash>-<ts>`. Compose the prompt: capability
-   template + `RINCON.md` context + caller inputs. Write to a temp file.
-3. **Run.** `harness.Run` execs the harness with substitutions, enforces
-   timeout, captures stdout/stderr and `git status --porcelain`. Already
-   implemented.
-4. **Classify.** A single `outcome.Classify` decides one of:
-   `success_with_changes`, `success_clean`, `policy_violation`,
-   `hard_failure`, `timeout`. Decision is a function of (exit code,
-   timed_out, git_status, capability's declared output model).
-5. **Land.** Dispatch on the capability's declared output:
+1. **Resolve.** Look up `review_file` in the catalog. Pick the highest-priority
+   runnable harness.
+2. **Compose.** Build the prompt from the capability template plus caller input.
+3. **Run.** Exec the harness with timeout and capture stdout/stderr plus
+   `git status --porcelain`.
+4. **Record.** Write `outcome.json` and print the report.
+5. **Later: land output.** Dispatch on the capability's declared output:
    - `report` → print to stdout / write to outcome dir, no forge call
    - `issue` → check for an existing open Rincon issue with the same dedup
      key (capability name + input hash); update if exists, create if not
@@ -272,8 +258,9 @@ $ rincon do review_file file=internal/adapter/gh.go
    - `comment` → post on the named artifact
    - `none` → record outcome, no forge call (e.g. agent declined, nothing
      to report)
-6. **Teardown.** Reset the worktree on failure paths. Always emit
-   `outcome.json`.
+Only steps 1-4 are load-bearing for the current core. The rest should not
+shape near-term decisions until play-testing says the outputs are worth
+landing.
 
 ## Robustness
 
@@ -282,12 +269,6 @@ failure cheap.
 
 - **Worktree is the truth.** `git status --porcelain` is authoritative;
   stdout is advisory. This is already the harness contract.
-- **Branch per run.** Every capability invocation is on its own ephemeral
-  branch. `git reset --hard` + `git clean -fd` always cleans. No partial
-  state survives a failed run.
-- **One Rincon commit, ever.** If the agent commits, `git reset --soft`
-  collapses agent commits into staged changes; Rincon makes one structured
-  commit with provenance.
 - **No forge tokens leak to the agent.** `GH_TOKEN` etc. stay in Rincon's
   process. Forge writes happen only in step 5, in Rincon's code.
 - **Idempotency by dedup key.** Forge artifacts carry a hidden marker
@@ -295,6 +276,10 @@ failure cheap.
 - **Rate limits are retries.** A 429 from any provider is a
   classification, not a failure. The next cycle picks a different
   (harness, model) tuple from the priority list, or naps.
+
+Branch-per-run, commit collapse, and full worktree hygiene still belong in
+the vision, but they are not part of the current core and should stay
+parked behind MVP-3/MVP-4 evidence.
 
 ## Phases
 
@@ -307,7 +292,7 @@ Already in tree:
 - `internal/diagnostics` — PATH and forge-remote probing
 - `internal/forge/forges.config` — embedded metadata precedent for
   catalog embedding
-- Reference harness invocations in `harness.toml`
+- Reference harness invocations in code and docs
 
 ### Phase 1 — Catalog data model and view — IMPLEMENTED
 
@@ -315,39 +300,30 @@ Already in tree:
   `internal/capabilities/`)
 - Embed an initial catalog: `review_file`, `scan_repo`, `trace_config` (3
   capabilities, enough to validate the model)
-- Add `rincon capabilities` action: cross-references catalog × harness
-  probe × provider-key probe × repo policy. Plain-text and `--json`
-  output.
-- No execution yet. This phase is about visibility.
+- Add `rincon capabilities` action. The key property is truthful
+  separation between runnable and planned entries.
 
-**Acceptance:** a fresh checkout on a system with `codex` installed and
-`GOOGLE_API_KEY` set shows a sensible table. Removing `codex` from PATH
-flips the relevant rows to *unavailable* with a reason.
+### Phase 2 — Tier A execution — IMPLEMENTED
 
-### Phase 2 — Overlay merge
+- `rincon do` exists
+- Tier A prompt templates exist
+- diff/file/files input preparation exists
+- `outcome.json` exists
+- non-Tier-A capabilities are rejected explicitly
 
-- Read `[capability.*]` blocks from `.rincon.toml`
-- Implement override (field-level merge) and extend (inheritance + layered
-  changes)
-- The catalog view is the merged result; `rincon capabilities` reflects it
-- Validate overlay errors with line numbers
+**Acceptance:** `rincon do review_file file=X` produces a report and
+`outcome.json`. The capability surface is truthful about what is runnable.
 
-**Acceptance:** an overlay that adds a new capability appears in
-`rincon capabilities`; an override that disables a harness for one
-capability flips its preferred tuple.
+### Phase 3 — Play-test and tighten
 
-### Phase 3 — Capability execution
+- Run Tier A repeatedly on real inputs
+- Improve prompts, defaults, and outcome shape based on findings
+- Keep the operator docs and capability surface truthful
 
-- Add `rincon do <name>` (or `rincon run capability=<name>` — naming is an
-  open decision)
-- Implement branch-per-run, prompt composition (capability template +
-  `RINCON.md` + inputs), tuple selection, harness invocation
-- Implement `outcome.Classify` against the five-state table
-- Output channel: `report` only in this phase
-
-**Acceptance:** `rincon do review_file file=X` produces a stdout report on
-clean exit; agent failure leaves the worktree untouched on the original
-branch.
+**Acceptance:** each Tier A capability has a clear call:
+- ship as-is
+- revise prompt
+- or defer
 
 ### Phase 4 — Forge output
 
@@ -359,7 +335,16 @@ branch.
 issue, not two. Running `propose_fix` opens a labeled PR with one
 structured commit.
 
-### Phase 5 — Scheduling and the daily loop
+### Phase 5 — Tier B execution
+
+- Add prompt templates and execution wiring for selected Tier B entries
+- Add the worktree/setup cleanup machinery that write-capable runs need
+- Keep the scope narrow; do not promote the whole Tier B menu at once
+
+**Acceptance:** one or two Tier B capabilities are genuinely runnable and
+worth keeping, rather than a large notional menu.
+
+### Phase 6 — Scheduling and the daily loop
 
 - A `rincon tick` action that walks `.rincon.toml`'s scheduled
   capabilities and runs whichever are due
@@ -374,35 +359,37 @@ retries, not errors.
 
 ## Final Acceptance State
 
-A user with `codex` installed and a Google AI Studio free-tier key:
+A user with at least one working harness:
 
 1. Drops `.rincon.toml` into each of N repos (`forge`, optional capability
    overlays).
 2. Runs `rincon capabilities` and sees a real menu of what's possible
    *for this repo on this machine*.
-3. Runs `rincon do review_file_to_issue file=...` once to spot-check.
+3. Spot-checks a Tier A capability by hand.
 4. Enables a user-systemd timer.
 5. Reviews forge artifacts each morning. Rate-limited cycles silently
    retry. Failed agent runs leave no mess. The same standards apply to
    every repo on every cycle.
 
-The CLI surface is small, the data model is data, the execution path is
-the same five steps every time, and the work happens while the human is
-not watching.
+The CLI surface stays small, the core loop stays understandable, and new
+stairs are earned by proving the current one.
 
 ## Open Questions for Stage 2 (Plan)
 
-1. **Capability invocation verb.** `rincon do <name>` vs.
-   `rincon run capability=<name>`. The latter fits the existing
-   `key=value` convention; the former reads better in shell history.
-2. **Inputs schema in capability TOML.** Free-form `key=value` passthrough
-   vs. declared parameters with types and validation.
-3. **Multi-repo orchestration.** A `rincon tick` that targets one repo, or
-   a control repo that knows about N targets. Probably the former for v1.
-4. **`RINCON.md` injection scope.** Always, or only when the capability
-   opts in? Token cost vs. context value.
-5. **Lock file format and location.** `.rincon.lock` in the repo, or
-   under `$XDG_RUNTIME_DIR`?
-6. **Capability discovery for users.** `rincon capabilities` is good, but
-   a `rincon explain <capability>` for the prompt template, output shape,
-   and example would help.
+1. **What is the minimum outcome contract MVP-3 needs?** Answered.
+   The issue-first contract shipped; see `docs/CAPABILITIES.md`
+   § "Forge output: issue-first".
+2. **Which Tier A capabilities are actually worth landing on the forge?**
+   Play-testing should cut this list down if needed.
+3. **Which single Tier B capability is first after forge output?** Pick
+   one, not the whole menu.
+
+## Parked Ideas
+
+These may come back, but they are explicitly off the immediate staircase:
+
+- capability overlays and inheritance
+- large per-harness adapter architecture
+- full model/provider taxonomy
+- rich `RINCON.md` injection policy
+- broad Tier C automation

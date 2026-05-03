@@ -39,6 +39,27 @@ Supported artifact operations include:
 - `verify_auth`, `verify_git`, `verify_repo`, `verify_label`, `verify_all`
 - `mint_token`, `auth setup`, `auth ensure`, `auth start_over`
 - `run`, `run check` for agent harness execution
+- `do` for capability dispatch (scan, summarize, etc.) backed by harness + provider
+
+## LLM Providers and Harnesses
+
+Rincon brokers between **harnesses** (the agent CLIs that actually run) and
+**providers** (the LLM backends they talk to). Provider metadata lives in
+`internal/provider/providers.config`; capability dispatch and prompt templates
+live in `internal/capabilities/`.
+
+Currently configured providers:
+
+- Free-tier friendly: `groq`, `gemini`, `mistral`, `openrouter` (gateway, tagged free models)
+- Paid: `anthropic`, `openai`, `deepseek`, `xai`, `zai`
+
+Currently supported harnesses: `aider`, `dirac`, `llm`, `gemini`, plus the
+first-party `do` runner. Each provider declares which harnesses it supports
+and which `llm` plugin and key env var to use.
+
+See `docs/LLM_SETUP.md` and the per-provider/harness docs (`AIDER.md`,
+`DIRAC.md`, `GROQ.md`, `MISTRAL.md`, `OPENROUTER.md`, `GEMINI.md`, etc.) for
+setup details, and `docs/CAPABILITIES.md` for the `rincon do` dispatch model.
 
 ## Development
 
@@ -89,14 +110,19 @@ is the preferred path.
 ## Go Layout
 
 ```text
-cmd/rincon/          CLI entry point and action dispatch table
-internal/cli/        key=value parsing, defaults, usage, action normalization
-internal/adapter/    forge adapters backed by gh, glab, fj, and tea
-internal/auth/       GitHub App setup, JWT signing, token cache, token minting
-internal/diagnostics local path/tool diagnostics
-internal/forge/      embedded forge metadata and default resolution
-internal/harness/    generic runner, outcome JSON, harness check
-internal/rincon/     subprocess test client for end-to-end CLI tests
+cmd/rincon/            CLI entry point and action dispatch table
+internal/cli/          key=value parsing, defaults, usage, action normalization
+internal/adapter/      forge adapters backed by gh, glab, fj, and tea
+internal/auth/         GitHub App setup, JWT signing, token cache, token minting
+internal/capabilities/ capability catalog, probe/report, prompt templates, do dispatch
+internal/config/       config loading and per-repo overrides
+internal/diagnostics/  local path/tool diagnostics and reachability checks
+internal/forge/        embedded forge metadata and default resolution
+internal/harness/      generic runner, outcome JSON, harness check, gemini/do runners
+internal/probe/        capability probe key derivation
+internal/provider/     LLM provider metadata, llm-plugin wiring, model lookup
+internal/rincon/       subprocess test client for end-to-end CLI tests
+internal/secrets/      key-env resolution for provider credentials
 ```
 
 ## Examples
@@ -143,5 +169,8 @@ just install
 That copies the project to `~/.local/lib/rincon` and writes a `rincon` wrapper
 in `~/.local/bin` that sets `RINCON_ROOT` before executing `bin/rincon`.
 
-See `docs/ARCHITECTURE.md`, `docs/GITHUB.md`, and `docs/GO_LOG.md` for more
-implementation detail.
+See `docs/README.md` for the full doc index. Key entry points:
+`docs/ARCHITECTURE.md` (Go dispatch flow), `docs/CAPABILITIES.md` (`rincon do`
+and prompt templates), `docs/AGENT_HARNESS.md` (harness contract and outcome
+shape), `docs/LLM_SETUP.md` (provider/plugin setup), `docs/GITHUB.md`
+(forge auth), and `docs/GO_LOG.md` (shell-to-Go absorption history).

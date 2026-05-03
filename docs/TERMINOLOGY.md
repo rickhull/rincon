@@ -126,10 +126,55 @@ auth, and target-repository state.
 - `verify_git` — local git repo state
 - `verify_repo` — remote repo accessibility
 - `verify_label` — label existence on repo
+- `reachability` — network reachability across forge and harness/provider HTTP surfaces
 - `verify_all` — aggregate preflight check
 
 `verify_all` is the broad preflight action. It aggregates all checks for the
-current `(forge, host, cli)` selection into one JSON object.
+current `(forge, host, cli)` selection into one line-oriented report.
+
+## Capacity vs Quota
+
+These are different failure classes and should not be collapsed into one
+"rate limit" bucket.
+
+### Capacity
+
+`capacity` means the upstream service or model route is temporarily unable
+to serve the request, even though the route is otherwise valid.
+
+Examples:
+
+- provider overload
+- temporary free-tier saturation
+- transient `429` from a popular upstream free model
+
+Capacity failures are:
+
+- transient
+- often not fully predictable
+- usually retryable
+
+### Quota
+
+`quota` means the account, key, provider, or model has hit a known or
+knowable usage limit.
+
+Examples:
+
+- per-model API-key limit
+- per-provider API-key limit
+- daily free-tier request cap
+
+Quota failures are:
+
+- more predictable than capacity failures
+- useful for route selection and budgeting
+- often avoidable with better preflight knowledge
+
+Recommended Rincon distinction:
+
+- `capacity failure` — valid route, transient upstream shortage
+- `quota failure` — valid route, but consumption limit reached
 
 ## Label
 
@@ -171,6 +216,44 @@ An `artifact` is a forge-native object Rincon operates on:
 
 Operations on artifacts: `create`, `list`, `read`, `update`, `comment`,
 `label`, `close`, `reopen`.
+
+## Issue
+
+An `issue` is one specific kind of forge artifact.
+
+Examples:
+
+- a GitHub issue
+- a GitLab issue
+- a Codeberg issue
+
+In Rincon, `issue` should be reserved for the forge-native tracking
+artifact, not used as a generic word for any problem the agent notices.
+
+## Finding
+
+A `finding` is a discovered problem, discrepancy, observation, or
+recommendation produced by a capability run.
+
+Examples:
+
+- a misspelling in a document
+- a suspicious code path in a review
+- an outdated reference in docs
+
+A finding may lead Rincon to:
+
+- create an `issue`
+- update an existing `issue`
+- emit a `report`
+- or do nothing if the findings are empty or non-actionable
+
+Recommended Rincon vocabulary:
+
+- `finding` — what the agent discovered
+- `issue` — the forge artifact that may be filed because of those findings
+- `artifact` — the broader forge category containing `issue`,
+  `pull_request`, and later others
 
 ## Harness
 
@@ -216,9 +299,13 @@ Parseable via `key=value` arguments through `ParseArgs`.
 `select`, `update`, `label`, `close`, `reopen`
 
 **Verification:** `verify_auth`, `verify_git`, `verify_repo`, `verify_label`,
-`verify_all`
+`verify_all`, `reachability`
 
 **Harness:** `run`, `run_check`
+
+**Capability dispatch:** `do`, `capabilities`
+
+**Provider catalog:** `models` (with subaction `models refresh`)
 
 ### Registry-Backed Types
 

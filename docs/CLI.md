@@ -11,6 +11,7 @@ Actions that read local state and require no arguments.
 | Action | Handler | Description |
 |---|---|---|
 | `tools` | `runTools` | Print available CLI tools from `$PATH` |
+| `status` | `runStatus` | Summarize harness, key, forge, and capability readiness; `verbose=1` appends reachability |
 | `diagnostics` | `runDiagnostics` | Print environment: paths, config, tools, forges |
 | `capabilities` | `runCapabilities` | List capabilities and resolved harness availability |
 | `forge` | `runForge` | List known forges, or detail for a single forge with `forge=KEY` |
@@ -57,8 +58,7 @@ and require a route selector (`forge=KEY` or `host=HOST` or `cli=NAME`).
 
 ### Verification
 
-Run checks against a forge. These resolve forge defaults and require a route
-selector. All output is JSON.
+Run checks against forge and harness/provider surfaces.
 
 | Action | Handler | Description |
 |---|---|---|
@@ -66,7 +66,12 @@ selector. All output is JSON.
 | `verify_git` | `runVerifyGit` | Check local git state |
 | `verify_repo` | `runVerifyRepo` | Check repository access and metadata |
 | `verify_label` | `runVerifyLabel` | Check that a label exists on the repository |
+| `reachability` | `runReachability` | Print a line-oriented reachability table for forge and harness/provider HTTP surfaces |
 | `verify_all` | `runVerifyAll` | Run all verification checks |
+
+`verify_*`, `verify_all`, and `reachability` now emit human-oriented,
+line-oriented output by default. A future `format=` switch may add JSON
+or other machine-oriented formats explicitly.
 
 ### Repository
 
@@ -81,7 +86,7 @@ Run bounded agent tasks. These do not resolve forge defaults.
 | Action | Handler | Description |
 |---|---|---|
 | `run` | `runHarnessTask` | Run a bounded agent task with a free-form embedded prompt (see `task=`, `model=`, `mode=`, `harness=`, `timeout=`) |
-| `run check` | `runHarnessCheck` | Probe the agent backend (exit 0 = ready) |
+| `run check` | `runHarnessCheck` | Verify that the resolved harness command is on PATH |
 | `do` | `runDo` | Run a capability from the catalog (see `name=`, `file=`, `files=`, `diff_base=`, `diff_head=`, `harness=`); see `docs/CAPABILITIES.md` |
 | `enable_gemini` | `runEnableGemini` | Configure `.gemini/settings.json` for headless use |
 
@@ -111,18 +116,20 @@ A subset; see `cli.Usage()` (`internal/cli/cli.go`) for the full list.
 | `limit=N` | Max results for `list` | `20` |
 | `value=TEXT` | Token or secret value | — |
 | `task=FILE` | Task prompt file (legacy `run`) | `task_cwd_list.txt` |
-| `harness=NAME` | Harness to use (`claude`, `codex`, `gemini`, `llm`, `opencode`, `pi`) | (auto, by capability priority) |
-| `model=NAME` | Model name | `claude-sonnet` |
+| `harness=NAME` | Harness to use (`claude`, `codex`, `dirac`, `gemini`, `llm`, `opencode`, `pi`) | (auto, by capability priority) |
+| `model=NAME` | Override `{model}` for `dirac`/`pi`/`opencode`/`llm` (commercial harnesses ignore) | provider catalog default |
 | `mode=NAME` | `dev`, `run`, or `research` | `dev` |
 | `timeout=SECONDS` | Hard timeout | `900` |
+| `level=NAME` | Reachability level: `network`, `auth`, `key`, or `model` | `network` |
 | `work_item_id=ID` | Optional work item identifier | — |
 | `repo_path=PATH` | Local repo path | current directory |
 | `outcome_dir=PATH` | Outcome JSON output directory | `.rincon/outcomes` |
 | `name=CAPABILITY` | Capability for `do` | — |
 | `file=PATH` | Input file for `input=file` capabilities | — |
 | `files=PATH,PATH` | Input files for `input=files` capabilities | — |
-| `diff_base=REF` | Base ref for `input=diff` capabilities | `main` |
+| `diff_base=REF` | Base ref for `input=diff` capabilities | repo default branch |
 | `diff_head=REF` | Head ref for `input=diff` capabilities | `HEAD` |
+| `verbose=1` | Append detail for summary actions such as `status` | `0` |
 
 Environment variables (`RINCON_*`) set defaults for most of these; see
 `applyEnvDefaults` in `internal/cli/cli.go`.
@@ -136,3 +143,5 @@ Environment variables (`RINCON_*`) set defaults for most of these; see
   (`main.go:99-108`): artifact operations, verification, and `list_repos`.
 - `do` does not resolve forge defaults — output is `report` only in the MVP-2
   slate. Forge-channel output (issue / PR / comment) lands in MVP-3.
+- `do` is Tier A only in the shipped MVP-2 path. Tier B and Tier C catalog
+  entries are visible but return `FATAL_ERROR_UNSUPPORTED` when invoked.

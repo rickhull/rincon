@@ -1,15 +1,78 @@
-# Rincon CLI Walkthrough
+# Rincon Walkthrough
 
-A guided tour through `bin/rincon`, hitting actions from every major category.
-The main walkthrough assumes GitHub via `gh` — the dominant forge and CLI.
+A guided tour from fresh clone to running capabilities. No assumed dev
+setup — just Go, a forge CLI, and an LLM provider key.
+
+## What Rincon does
+
+Rincon runs named capabilities (code review, spelling check, commit
+message draft) against a repository by invoking a local LLM harness,
+then optionally writing the result as a forge artifact (GitHub issue,
+etc.).
+
+The two moving parts:
+
+- **Harness** — a local CLI tool that talks to an LLM provider (`llm`,
+  `gemini`, `claude`, etc.)
+- **Forge** — the git hosting service where artifacts land (`gh` for
+  GitHub, `glab` for GitLab, etc.)
+
+Both must be set up independently. Rincon wires them together.
 
 ---
 
-## 1. Getting Your Bearings
+## Phase 0 — Build
 
-No args needed. These read local state and tell you what you're working with.
+Prerequisites: Go 1.21+, [just](https://github.com/casey/just).
 
-### tools
+```sh
+git clone https://github.com/rickhull/rincon
+cd rincon
+just build
+```
+
+The binary lands at `bin/rincon`. The Justfile adds `bin/` to `PATH`
+for all recipes, so `just run` and similar work directly. For ad-hoc
+use outside just:
+
+```sh
+bin/rincon
+```
+
+Prints the action list. No args, no side effects.
+
+---
+
+## Phase 1 — See
+
+These commands read local state only. No network, no auth, no config
+required.
+
+### Am I set up?
+
+```sh
+rincon status
+```
+
+```
+Rincon Status
+
+[harnesses]    13/13 on PATH
+[provider keys] 7/8 set (missing: OPENAI_API_KEY)
+[forge]        github repo=owner/repo
+[capabilities]
+  Tier A: 9 runnable
+  Tier B: 2 runnable, 7 broken
+  Tier C: 3 planned
+```
+
+For the full reachability matrix in the same report:
+
+```sh
+rincon status verbose=1
+```
+
+### What tools are available
 
 ```sh
 rincon tools
@@ -19,147 +82,209 @@ rincon tools
 gh: /home/user/.local/bin/gh
 glab: not found
 git: /usr/bin/git
+llm: /home/user/.local/bin/llm
 ...
 ```
 
-### diagnostics
+### What capabilities and harnesses are detected
 
 ```sh
-rincon diagnostics
-```
-
-Prints paths, config locations, tool availability, systemd state, and — most
-usefully here — a `[git]` section that resolves the `origin` remote against
-known forges:
-
-```
-[git]
-origin: git@github.com:owner/repo.git
-origin.hostname: github.com
-origin.repo: owner/repo
-origin.forge: github
-origin.cli: gh
-```
-
-### forge
-
-```sh
-rincon forge
+rincon capabilities
 ```
 
 ```
-codeberg: codeberg.org (fj)
-github: github.com (gh)
-gitlab: gitlab.com (glab)
+Rincon Capabilities
+
+[harnesses]
+llm:       /home/user/.local/bin/llm
+claude:    not found
 ...
+
+[provider keys]  (presence-only; values never read)
+GROQ_API_KEY:        set
+OPENROUTER_API_KEY:  set
+OPENAI_API_KEY:      missing
+...
+
+[capabilities]
+CAPABILITY            TIER  STATE     AVAIL  PREFERRED  HARNESSES
+spelling_grammar      A     runnable  1/6    llm        llm, ...
+review_file           A     no_harness  0/6  -          ...
 ```
+
+`STATE=runnable` means at least one harness is available. `no_harness`
+means the capability exists but nothing can run it yet.
+
+### What providers are known
 
 ```sh
-rincon forge forge=github
+rincon providers
+```
+
+Lists the embedded provider catalog: name, kind (direct/gateway),
+default model, API base.
+
+### Network and auth reachability
+
+```sh
+rincon reachability
+```
+
+Probes DNS, TCP, and HTTP for every configured forge and provider:
+
+```
+level=network
+kind      name        harness   provider    dns tcp http status ...
+forge     github      -         -           yes yes yes  200    ...
+provider  groq        llm       groq        yes yes yes  404    ...
+provider  openrouter  llm       openrouter  yes yes yes  200    ...
+```
+
+Go deeper to verify keys:
+
+```sh
+rincon reachability level=auth
+rincon reachability level=key
+```
+
+`level=auth` checks that each provider's API key env var is set.
+`level=key` makes a lightweight authenticated probe to confirm the key
+is accepted by the provider (no tokens consumed).
+
+```
+provider  groq  llm  groq  ...  key_present  key_valid  ...
+```
+
+`key_valid` means the provider confirmed the key without running
+inference. `key_missing` means the env var is not set.
+
+At the end of Phase 1 you know exactly what harnesses and keys are
+present, which capabilities are runnable, and whether provider
+endpoints are reachable.
+
+---
+
+## Phase 2 — Set up a harness
+
+Rincon's preferred Tier A harness is `llm` — Simon Willison's CLI tool.
+It supports multiple providers via plugins and requires no agent loop or
+tool use.
+
+### Install llm
+
+```sh
+pip install llm
+# or via uv:
+uv tool install llm
+```
+
+### Install a provider plugin
+
+Pick a provider with a free tier. Groq is recommended: fast, reliable
+free tier, clean API.
+
+```sh
+llm install llm-groq          # Groq
+llm install llm-openrouter    # OpenRouter (access to many models)
+```
+
+Set the key:
+
+```sh
+export GROQ_API_KEY=gsk_...
+export OPENROUTER_API_KEY=sk-or-...
+```
+
+Add these to your shell profile to persist across sessions.
+
+### Verify the harness is wired
+
+```sh
+rincon capabilities
+```
+
+`llm` should now appear under `[harnesses]` with a path. Provider keys
+should show `set`. Any Tier A capability should show `runnable`.
+
+```sh
+rincon reachability level=key
+```
+
+Groq and OpenRouter rows should show `key_valid`.
+
+```sh
+rincon run check harness=llm
 ```
 
 ```
-github.hostname=github.com
-github.name=GitHub
-github.cli=gh
+llm: ready (/home/user/.local/bin/llm)
 ```
 
 ---
 
-## 2. Repo Configuration
+## Phase 3 — Set up a forge
 
-These actions detect the forge from your git remotes and write `.rincon.toml`
-in the current repository.
+Rincon acts as a **GitHub App** — not a personal user. It never uses
+`gh auth login`. Instead, Rincon mints short-lived installation tokens
+(1 hour) from a private key using the GitHub App token flow. The `gh`
+CLI receives the token via `GH_TOKEN` and never stores any credentials.
 
-### detect_forge
+### Register the GitHub App
 
-```sh
-rincon detect_forge
-```
-
-```
-detected (unambiguous):
-  remote:   origin
-  url:      git@github.com:owner/repo.git
-  forge:    github
-  repo:     owner/repo
-
-proposed [forge] for .rincon.toml:
-  forge = "github"
-  repo  = "owner/repo"
-```
-
-Shows what was found and what would be written. No files touched.
-
-### init_forge
-
-```sh
-rincon init_forge
-```
-
-```
-wrote [forge] to .rincon.toml
-  forge = "github"
-  repo  = "owner/repo"
-```
-
-Writes the detected config to `.rincon.toml`. Safe to re-run — existing
-sections are preserved.
-
-### update_forge
-
-```sh
-rincon update_forge label=rincon
-```
-
-```
-updated [forge] in .rincon.toml
-```
-
-Patches individual fields in the `[forge]` section. Only the keys you provide
-are changed. Use `hostname=` and `cli=` to override defaults for self-hosted
-forges:
-
-```sh
-rincon update_forge hostname=gitlab.example.com cli=glab
-```
-
----
-
-## 3. Connecting to GitHub
-
-Rincon authenticates to GitHub as a **GitHub App** — not as a personal user
-via `gh auth login`. The setup wizard walks you through registering the app,
-installing it on your account, and saving the credentials.
-
-### setup_wizard
+Run the setup wizard once per forge account:
 
 ```sh
 rincon setup_wizard
 ```
 
-Interactive 10-step wizard that:
+The wizard is interactive and resume-safe (each value is written
+immediately). It will:
 
-1. Prompts for an app name and homepage URL, then opens a pre-filled GitHub
-   registration URL in your browser.
-2. Guides you through downloading the private key (`.pem`) and recording the
-   Client ID and Installation ID.
-3. Writes credentials to `~/.config/rincon/rincon.config` and places the `.pem`
-   at `~/.config/rincon/rincon.pem`.
+1. Prompt for an app name (default: `Rincon-agent`)
+2. Print a pre-filled GitHub registration URL — open it in a browser
+3. Prompt for the Client ID from the registration success page
+4. Guide you through generating a private key (a `.pem` file downloads)
+5. Walk through installing the app on your account
+6. Prompt for the Installation ID (found via Settings → Applications)
+7. Place the `.pem` file at `~/.config/rincon/rincon.pem`
 
-Run this once. To verify or repair an existing install without starting over,
-use `ensure_setup`. To wipe and redo from scratch, use `start_over`.
+Credentials are stored at `~/.config/rincon/rincon.config` (mode 600).
 
-### ensure_setup
+To verify existing setup without re-running the wizard:
 
 ```sh
 rincon ensure_setup
 ```
 
-Checks that the config file and `.pem` are present and complete. Launches
-`setup_wizard` automatically if anything is missing.
+### Enable the forge
 
-### verify_auth
+```sh
+rincon enable_forge forge=github
+```
+
+Marks GitHub as active in the forge catalog. To disable:
+
+```sh
+rincon disable_forge forge=github
+```
+
+### Mint a token and verify
+
+```sh
+rincon mint_token forge=github
+```
+
+Prints the installation token (or returns a cached one if valid).
+The flow: PEM + Client ID → RSA-signed JWT → POST to GitHub API →
+installation token → cached to `~/.config/rincon/token`.
+
+To open a subshell with `GH_TOKEN` set from the minted token:
+
+```sh
+rincon shell forge=github
+```
+
+Verify `gh` can see the token:
 
 ```sh
 rincon verify_auth forge=github
@@ -169,292 +294,241 @@ rincon verify_auth forge=github
 {"host":"github.com","ok":true,"status":0,"token_valid":true}
 ```
 
-### token
+### Write .rincon.toml for the target repo
 
-An alternative to the GitHub App flow: store a raw personal access token.
+Run this from inside the repository you want Rincon to work against:
 
 ```sh
-rincon token forge=github value=ghp_your_token_here
+cd /path/to/your/repo
 ```
 
-Re-run `verify_auth` to confirm.
+Detect the forge automatically from git remotes:
+
+```sh
+rincon detect_forge
+```
+
+```
+detected (unambiguous):
+  remote:   origin
+  forge:    github
+  repo:     owner/repo
+```
+
+Write the forge section to `.rincon.toml`:
+
+```sh
+rincon init_forge
+```
+
+```
+wrote [forge] to .rincon.toml
+  forge = "github"
+  repo  = "owner/repo"
+  label = "rincon"
+```
+
+### Create the rincon label on the repo
+
+Rincon tags every artifact it creates so later runs can find and update
+rather than duplicate.
+
+```sh
+rincon verify_label
+```
+
+```json
+{"ok": false, "label": "rincon", "exists": false}
+```
+
+```sh
+rincon create_label
+```
+
+Idempotent — safe to run if the label already exists.
+
+### End-to-end check
+
+```sh
+rincon verify_all
+```
+
+Runs forge CLI auth, git state, repo access, and label existence in one
+pass. All sections should show `ok: true` before proceeding to Phase 4.
 
 ---
 
-## 4. Forge Management
+## Phase 4 — Run capabilities
 
-**Enabled** forges are those you have opted into — the working set rincon will
-use. **Allowed** is the per-operation gate: rincon checks that the target forge
-is enabled before running any artifact operation.
+`rincon do` is the headline action. It looks up a capability by name,
+picks the highest-priority available harness, prepares the declared
+input, invokes the harness, prints output, and writes an outcome record
+under `.rincon/outcomes/`.
 
-The full table of known forges is visible in `rincon diagnostics`. Here we work
-with the enabled subset.
+### Recommended first run: spelling_grammar
 
-### enable_forge
-
-```sh
-rincon enable_forge forge=github
-```
-
-Adds `github` to the enabled set.
-
-### forge (enabled view)
+Easiest Tier A task. If this doesn't produce useful output, wiring is
+broken.
 
 ```sh
-rincon forge filter=enabled
+rincon do name=spelling_grammar file=README.md
 ```
 
-```
-github: github.com (gh)
-```
+The harness receives the file content appended to the
+`spelling_grammar` prompt and returns findings. If the capability's
+output is `issue`, Rincon will create or update a forge issue
+automatically.
 
-### disable_forge
+### Input shapes
+
+All three input shapes, from simplest to most complex:
 
 ```sh
-rincon disable_forge forge=github
-```
-
-Removes `github` from the enabled set.
-
-> Once `.rincon.toml` contains a `[forge]` section (written by `init_forge`),
-> the `forge=` argument is no longer required — rincon reads it from config.
-> The remaining sections show explicit `forge=` for clarity.
-
----
-
-## 5. Exploring Repositories
-
-### list_repos
-
-```sh
-rincon list_repos forge=github
-```
-
-```json
-["owner/repo-a","owner/repo-b","owner/repo-c"]
-```
-
----
-
-## 6. Working with Artifacts
-
-Route selector (`forge=`, `host=`, or `cli=`) and `artifact=` are required
-unless the forge is already set in `.rincon.toml`.
-
-### verify_label
-
-```sh
-rincon verify_label forge=github repo=OWNER/REPO
-```
-
-```json
-{"repo_present":true,"configured":true,"ok":false,"label":"rincon","labels":[...]}
-```
-
-Rincon tags every artifact it creates with a `rincon` label so that `select`
-can find it later. `verify_label` checks whether that label already exists on
-the target repo. `"ok":false` means the label is missing — create it next.
-
-### create_label
-
-```sh
-rincon create_label forge=github repo=OWNER/REPO
-```
-
-Creates the `rincon` label on the target repo. Idempotent — safe to run if the
-label already exists.
-
-### list
-
-```sh
-rincon list forge=github artifact=issue repo=OWNER/REPO
-```
-
-```json
-[{"number":1,"title":"First issue","state":"OPEN","url":"..."}]
-```
-
-Add `state=all` to include closed, or `limit=N` to control page size.
-
-### create (dry run)
-
-```sh
-rincon create forge=github artifact=issue \
-  repo=OWNER/REPO \
-  title="Exploration issue" \
-  body="Created during the rincon walkthrough" \
-  dry_run=1
-```
-
-```json
-{"action":"create","artifact":"issue","dry_run":true,"forge":"github",...}
-```
-
-### create
-
-```sh
-rincon create forge=github artifact=issue \
-  repo=OWNER/REPO \
-  title="Exploration issue" \
-  body="Created during the rincon walkthrough"
-```
-
-```
-https://github.com/OWNER/REPO/issues/1
-```
-
-The body is tagged with a `<!-- rincon:... -->` marker so `select` can find it.
-
-### read
-
-```sh
-rincon read forge=github artifact=issue repo=OWNER/REPO id=1
-```
-
-```json
-{"number":1,"title":"Exploration issue","state":"OPEN","body":"...","url":"..."}
-```
-
-### comment
-
-```sh
-rincon comment forge=github artifact=issue \
-  repo=OWNER/REPO id=1 \
-  comment_body="Reviewed during walkthrough"
-```
-
-```
-https://github.com/OWNER/REPO/issues/1#issuecomment-...
-```
-
-### label
-
-```sh
-rincon label forge=github artifact=issue \
-  repo=OWNER/REPO id=1 \
-  add=bug
-```
-
-Use `remove=bug` to remove. Both `add=` and `remove=` accept comma-separated lists.
-
----
-
-## 7. Full Verification
-
-### verify_all
-
-```sh
-rincon verify_all forge=github repo=OWNER/REPO
-```
-
-```json
-{"auth":{"ok":true},"git":{"ok":true},"repo":{"ok":true},"label":{"ok":true}}
-```
-
----
-
-## 8. Agent Tasks (Async Delegation)
-
-The harness is Rincon's async delegation layer. Each task is a self-contained,
-non-interactive agent run: the agent starts, does bounded work, exits. The
-human reviews the outcome later — on their own time, not the agent's.
-
-### run check
-
-```sh
-rincon run check harness=claude
-```
-
-Resolves the named harness from the merged invocation catalog
-(embedded defaults overlaid with `.rincon.toml` `[harness.<name>]`
-overrides) and verifies its `command` is on PATH. Exit 0 means the
-binary is ready.
-
-### run
-
-```sh
-rincon run repo=OWNER/REPO task=task_cwd_list.txt harness=claude mode=dev
-```
-
-Runs a bounded agent task using the named harness. Outcomes are
-written to `.rincon/outcomes/`.
-
-### do
-
-```sh
+# Single file
 rincon do name=review_file file=internal/adapter/gh.go
+
+# Git diff (default: default-branch...HEAD)
+rincon do name=commit_message
+
+# Diff with explicit range
+rincon do name=review_diff diff_base=HEAD~5 diff_head=HEAD
+
+# Multiple files concatenated
+rincon do name=doc_vs_code files=docs/CLI.md,internal/cli/kinds.go
 ```
 
-Dispatches a single capability from the catalog: looks up the entry,
-picks the highest-priority installed harness, prepares the declared
-input, composes the prompt, execs, prints stdout, and writes
-`outcome.json`. See `docs/CAPABILITIES.md` for the full set.
-
----
-
-## 9. Cross-Forge Auth
-
-Rincon resolves `forge=KEY` to the correct hostname and CLI automatically.
-
-### GitLab (`glab`)
+### Specifying harness and model
 
 ```sh
-rincon verify_auth forge=gitlab
-rincon token forge=gitlab value=glpat_your_token_here
+# Force a specific harness
+rincon do name=spelling_grammar file=README.md harness=llm
+
+# Force a specific model (passed through to the harness)
+rincon do name=spelling_grammar file=README.md harness=llm model=groq/llama-3.3-70b-versatile
 ```
 
-Self-hosted instances work the same way:
+Live model runs can incur real provider cost, but not all paid routes are
+expensive. For smoke tests, prefer a free or explicitly cheap route, for
+example:
 
 ```sh
-rincon verify_auth forge=kde
-rincon verify_auth forge=freedesktop
+# Cheap/free smoke route for a pipe-shaped Tier A capability
+rincon do name=summarize_file file=docs/README.md harness=aider-ask model=gemini/gemini-2.5-flash
+
+# Groq and Mistral have been more consistent than OpenRouter/free in
+# recent aider-ask smoke tests.
+rincon do name=summarize_file file=docs/README.md harness=aider-ask model=groq/llama-3.3-70b-versatile
+rincon do name=summarize_file file=docs/README.md harness=aider-ask model=mistral/mistral-large-latest
+
+# OpenRouter's free router is useful for invocation smoke tests, but
+# output quality varies by the routed model.
+rincon do name=summarize_file file=docs/README.md harness=aider-ask model=openrouter/openrouter/free
+
+# Cheap direct API route; suitable for repeated small smoke tests when
+# the cost is intentional.
+rincon do name=summarize_file file=docs/README.md harness=dirac model=deepseek/deepseek-v4-flash
 ```
 
-### Codeberg (`fj`)
+Subscription-backed CLIs complicate the key story:
 
-```sh
-rincon verify_auth forge=codeberg
-rincon token forge=codeberg value=your_fj_token
+- Claude Code can work from Claude subscription/web credentials even when
+  `ANTHROPIC_API_KEY` is unrelated or absent.
+- Codex can work from OpenAI/Codex web credentials even when
+  `OPENAI_API_KEY` is absent.
+- Z.ai can be a cheap Claude-style front end that still uses API-key
+  overrides.
+
+Treat `rincon capabilities` and `reachability` as complementary signals:
+binary/subscription auth and provider API-key auth are different checks.
+
+Current harness notes:
+
+- `aider-ask` is the right Aider mode for Tier A pipe-shaped routes. It
+  has completed `summarize_file`, `review_file`, and `doc_vs_code` smoke
+  runs, but its stdout includes Aider banners/token accounting.
+- Recent `aider-ask` smoke tests were most consistent on Groq and Mistral.
+  Gemini Flash succeeded but may hit temporary high-demand 503s. OpenRouter/free
+  is better treated as invocation smoke coverage than quality coverage.
+- `aider-nav` and `aider-edit` are wired, but Tier B execution is still
+  planned, so `rincon do name=scan_repo harness=aider-nav` is rejected
+  before the harness runs.
+- `dirac` can produce very clean summaries on some models, but is not yet
+  default-safe. It has shown malformed tool-call failures on simple Tier
+  A routes and can exceed cheap-provider token limits.
+
+### outcome.json
+
+Every `do` invocation writes one outcome record regardless of exit
+status:
+
+```json
+{
+  "status": "success",
+  "capability": "spelling_grammar",
+  "harness": "llm",
+  "input_kind": "file",
+  "input_ref": "README.md",
+  "input_hash": "sha256:...",
+  "artifact_id": "42",
+  "artifact_url": "https://github.com/owner/repo/issues/42",
+  "exit_code": 0,
+  "duration_seconds": 8.3,
+  "failure_class": ""
+}
 ```
 
-### Gitea (`tea`)
+`failure_class` is empty on success. On provider-side failures it will
+be `capacity` (transient rate limit) or `quota` (account limit
+exhausted) — these are distinct and mean different things for retry
+strategy.
 
-```sh
-rincon verify_auth forge=gitea
-rincon token forge=gitea value=your_tea_token
-rincon verify_auth forge=fedoraproject
-```
+### Recommended capability sequence
 
----
-
-## Summary
-
-| Step | Action | Category |
+| Capability | Input | Covers |
 |---|---|---|
-| 1 | `tools` | Query / Info |
-| 2 | `diagnostics` | Query / Info |
-| 3 | `forge` | Query / Info |
-| 4 | `detect_forge` | Repo Config |
-| 5 | `init_forge` | Repo Config |
-| 6 | `update_forge` | Repo Config |
-| 7 | `setup_wizard` | Setup / Auth |
-| 8 | `ensure_setup` | Setup / Auth |
-| 9 | `verify_auth` | Verification |
-| 10 | `token` | Setup / Auth |
-| 11 | `enable_forge` | Forge Management |
-| 12 | `forge filter=enabled` | Forge Management |
-| 13 | `disable_forge` | Forge Management |
-| 14 | `list_repos` | Repository |
-| 15 | `verify_label` | Verification |
-| 16 | `create_label` | Artifact Operations |
-| 17 | `list` | Artifact Operations |
-| 18 | `create` (dry run) | Artifact Operations |
-| 19 | `create` | Artifact Operations |
-| 20 | `read` | Artifact Operations |
-| 21 | `comment` | Artifact Operations |
-| 22 | `label` | Artifact Operations |
-| 23 | `verify_all` | Verification |
-| 24 | `run check` | Harness |
-| 25 | `run` | Harness |
+| `spelling_grammar` | any prose file | easiest; validates wiring |
+| `review_file` | a source file | file input + review output |
+| `commit_message` | (uses diff) | diff input shape |
+| `doc_vs_code` | two files | multi-file input shape |
 
-25 actions, 8 categories.
+If only one run: `spelling_grammar` on a file you know has issues, so
+you can judge output quality.
+
+---
+
+## What is not yet implemented
+
+| Gap | Status |
+|---|---|
+| Tier B capabilities (`scan_repo`, `propose_fix`, etc.) | `planned` — require tool use; current `do` path is Tier A only |
+| `comment` and `pull_request` output kinds | deferred — Tier A uses `report` or `issue` only |
+| Scheduled / automated runs | not yet — requires `rincon tick`; see `docs/planning/MVP.md` |
+| `rincon harnesses` debug view | not yet wired |
+
+---
+
+## Action reference
+
+| Action | Phase | Purpose |
+|---|---|---|
+| `tools` | 1 | List discovered CLIs |
+| `diagnostics` | 1 | Environment, paths, git remote resolution |
+| `capabilities` | 1 | Harnesses, provider keys, capability catalog |
+| `providers` | 1 | Embedded provider catalog |
+| `reachability` | 1 | Network / auth / key / model probe chain |
+| `setup_wizard` | 3 | Interactive GitHub App registration wizard |
+| `ensure_setup` | 3 | Validate App config without re-running wizard |
+| `enable_forge` | 3 | Mark a forge as active in the catalog |
+| `disable_forge` | 3 | Mark a forge as inactive |
+| `mint_token` | 3 | Mint (or return cached) installation token |
+| `shell` | 3 | Spawn subshell with `GH_TOKEN` set |
+| `verify_auth` | 3 | Test forge CLI authentication |
+| `detect_forge` | 3 | Dry-run forge inference from git remotes |
+| `init_forge` | 3 | Write `[forge]` to `.rincon.toml` |
+| `verify_label` | 3 | Check `rincon` label exists on repo |
+| `create_label` | 3 | Create `rincon` label |
+| `verify_all` | 3 | End-to-end forge readiness check |
+| `run check` | 3 | Verify harness binary is on PATH |
+| `do` | 4 | Run a capability end-to-end |
+| `list` / `read` | 4 | Read forge artifacts |
+| `create` / `comment` / `label` | 4 | Write forge artifacts directly |

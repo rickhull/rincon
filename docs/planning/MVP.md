@@ -1,46 +1,31 @@
 # Rincon MVP — Remaining Phases
 
-Status: MVP-1 (per-capability prompts) and MVP-2 (`rincon do`
-execution skeleton) shipped 2026-04-25. Reference docs for the shipped
-work:
+Status: MVP-1 (per-capability prompts), MVP-2 (`rincon do` execution
+skeleton), and MVP-3 (issue-first forge output for Tier A) all
+shipped. Reference docs for the shipped work:
 
-- `docs/CAPABILITIES.md` — capability catalog, dispatch, prompts
-- `docs/HARNESS_TOML.md` — embedded harness invocation catalog
+- `docs/CAPABILITIES.md` — capability catalog, dispatch, prompts,
+  forge-output contract (issue-first)
+- `docs/HARNESS_TUNING.md` — embedded harness invocation catalog
 - `docs/AGENT_HARNESS.md` — runner contract, outcome shape
 
-This doc tracks the phases still ahead — MVP-3 through MVP-5 — and
-what lands beyond them.
+This doc tracks the phases still ahead — MVP-4 and MVP-5 — and what
+lands beyond them.
 
 Companion: `VISION.md` (north star), `CAPABILITIES.md` (catalog spec
-including Tier B/C and post-MVP open questions), `HARNESS_TOML.md`
-(open invocation-catalog questions).
+including Tier B/C and post-MVP open questions), `HARNESS_TUNING.md`
+(open invocation-catalog questions), `STAIRCASE.md` (active next work
+and known implementation/doc gaps).
 
 ## What Shipped
 
 The `rincon do` loop runs end-to-end on the 9 Tier A capabilities.
-Output is `report` only — stdout plus `outcome.json`. Forge writes,
-Tier B repo navigation, branch hygiene, scheduling, and overlays are
-all clearly-shaped follow-up slabs that drop into the existing
-skeleton.
-
-## Phase MVP-3: Forge output
-
-Wire `Output = issue | comment | pull_request` channels to the
-existing adapter layer. Idempotency markers (capability + input hash)
-so re-runs update rather than spam. Tier A capabilities that declare
-these outputs (e.g. `spelling_grammar` → issue) become real.
-
-Open shape questions:
-
-- Where does the marker live? Issue body footer, label, or external
-  state file. Lean: HTML-comment footer in the issue/comment body —
-  simple to grep, no extra storage.
-- Re-run behavior: update existing artifact, or close-and-replace?
-  Lean: update for `issue`/`comment`; replace branch for
-  `pull_request`.
-- Forge selection: per-capability override, or always the
-  `[forge]` block from `.rincon.toml`? Lean: always `.rincon.toml`,
-  no per-capability override in MVP-3.
+Tier A capabilities whose declared `Output` is `issue` produce
+deterministic, dedup-marker-tagged forge issues that update in place
+on re-run. `outcome.json` carries `input_kind`, `input_ref`, and
+`input_hash`. No-findings results are suppressed before the forge
+write. Tier B repo navigation, branch hygiene, scheduling, and
+overlays remain follow-up slabs that drop into the existing skeleton.
 
 ## Phase MVP-4: Tier B execution
 
