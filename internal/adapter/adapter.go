@@ -19,6 +19,9 @@ type Adapter interface {
   Reopen() error
   Capabilities() Capabilities
 
+  ListComments(artifactID string) ([]Comment, error)
+  UpdateComment(commentID, body string) (string, error)
+
   DryRunCreate() map[string]any
   DryRunComment() map[string]any
 
@@ -30,6 +33,12 @@ type Adapter interface {
   StatusBase() StatusBaseReport
   StatusTools() StatusToolsReport
   ListRepos() ([]string, error)
+}
+
+// Comment represents a single comment on an artifact.
+type Comment struct {
+  ID   string `json:"id"`
+  Body string `json:"body"`
 }
 
 // NewAdapter returns an adapter matching cfg.CLI. Unknown CLIs return

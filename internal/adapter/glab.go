@@ -232,6 +232,61 @@ func (a *GLabAdapter) Comment() (string, error) {
   }
 }
 
+func (a *GLabAdapter) ListComments(artifactID string) ([]Comment, error) {
+  if err := a.requireRepo(); err != nil {
+    return nil, err
+  }
+  subcmd, err := a.ArtifactSubcommand()
+  if err != nil {
+    return nil, err
+  }
+  repoArg := a.RepoSelector()
+  var out string
+  switch subcmd {
+  case "issue":
+    out, err = a.glab("issue", "note", "list", artifactID, "--repo", repoArg)
+  case "mr":
+    out, err = a.glab("mr", "note", "list", artifactID, "--repo", repoArg)
+  default:
+    return nil, cli.FatalUnsupported.With("subcommand=" + subcmd)
+  }
+  if err != nil {
+    return nil, err
+  }
+  var items []map[string]any
+  if err := json.Unmarshal([]byte(out), &items); err != nil {
+    return nil, err
+  }
+  comments := make([]Comment, 0, len(items))
+  for _, item := range items {
+    id, _ := stringField(item, "id")
+    body, _ := stringField(item, "body")
+    if id != "" {
+      comments = append(comments, Comment{ID: id, Body: body})
+    }
+  }
+  return comments, nil
+}
+
+func (a *GLabAdapter) UpdateComment(commentID, body string) (string, error) {
+  if err := a.requireRepo(); err != nil {
+    return "", err
+  }
+  subcmd, err := a.ArtifactSubcommand()
+  if err != nil {
+    return "", err
+  }
+  repoArg := a.RepoSelector()
+  switch subcmd {
+  case "issue":
+    return a.glab("issue", "note", "update", commentID, "--repo", repoArg, "--message", body)
+  case "mr":
+    return a.glab("mr", "note", "update", commentID, "--repo", repoArg, "--message", body)
+  default:
+    return "", cli.FatalUnsupported.With("subcommand=" + subcmd)
+  }
+}
+
 func (a *GLabAdapter) Update() error {
   if err := a.requireRepo(); err != nil {
     return err

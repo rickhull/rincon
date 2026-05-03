@@ -1,239 +1,330 @@
 # Staircase
 
-Status: active working note. Forward-looking only. Completed work is not
-recorded here — it lives in the working docs under `docs/`. See
-`docs/STAIRCASE_MODEL.md` for the planning method.
+Status: active roadmap. Forward-looking only. See `docs/STAIRCASE_MODEL.md` for
+the planning philosophy.
 
-Companion: `MVP.md`, `VISION.md`, `PLAY_TESTING.md`,
-`docs/CAPABILITIES.md`, `docs/AIDER.md`, `docs/DIRAC.md`.
+Companion docs: `VISION.md`, `MVP.md`, `CAPABILITIES.md`, `READINESS_MODEL.md`,
+`CONTEXT_BUDGET.md`, `TOKEN_PREDICTION.md`, `PI_PIVOT.md`.
+
+## Finish Line
+
+The product MVP is a closed unattended repo loop:
+
+> A user can configure one repository, run or schedule Rincon, have it pick one
+> piece of work, execute it through an available harness, sync the result back to
+> the configured forge, record state, and exit without leaving manual cleanup.
+
+The loop is not closed merely because `rincon tick` can run once. It is closed
+when repeated ticks converge:
+
+- the same work item updates an existing Rincon-managed artifact instead of
+  spamming the forge
+- success, no-work, no-findings, timeout, rate-limit, provider failure, policy
+  violation, and hard failure become explicit state
+- the next tick can make a reasonable choice from that state
+- the operator can see why Rincon is or is not ready to run
+- timer invocation is boring: no overlapping runs, no confusing local mess, no
+  hidden credential exposure to the agent
+
+After that, the staircase shifts from **close the loop** to **enhance the loop**:
+more queue sources, better route choice, richer capabilities, write-capable PR
+output, and multi-repo scheduling.
 
 ## Current Vantage Point
 
-What is now true:
+**What we now know:**
 
-- Provider catalog, llm lifecycle, harness-aware probes, issue-first
-  output path, direct provider model enumeration, and reachability are
-  all shipped (see `docs/CAPABILITIES.md`, `docs/HARNESS_TUNING.md`,
-  `docs/LLM_SETUP.md`).
-- Eight harnesses are wired and on PATH: `llm`, `pi`, `opencode`,
-  `dirac`, `aider`, `gemini`, `claude`, `codex`. Aider ships three
-  variants: `aider-ask` (Tier A/C pipe), `aider-nav` (Tier B read-only),
-  `aider-edit` (Tier B edit). The bare `aider` entry remains as
-  `aider-edit` for back-compat.
-- Dirac is integrated but not viable as a default harness (DB-001
-  through DB-007). Pi is the default agentic harness for both tiers
-  (`docs/DIRAC.md`, `docs/HARNESS_COMPARISON.md`).
-- `pi` ships with `pi-ask` (Tier A, no tools), `pi-nav` (Tier B,
-  selective tools), and bare `pi` variants. Default prompt is ~1KB;
-  the prior "32K" framing was pi-with-skills-and-extensions.
-- Provider inference is shipped for qualified model strings. Token
-  expansion and `RouteResolution.RequestedProvider` now derive the
-  provider from the effective model when possible, falling back to the
-  harness default only for unqualified models. Gateway `Resolved*`
-  fields remain future work.
-- G-012 (opencode spurious forge issue) closed: `Outcome.Summary` now
-  uses stdout-only (no stderr contamination), and the HasBody check only
-  counts lines after the `Finding count:` header.
-- Per-capability timeout override is shipped in the catalog schema.
-  Capability `TimeoutSeconds` wins over the harness timeout, then
-  Rincon falls back to the CLI/default timeout.
-- Action surface evaluated. Five Phase-1 actions overlap significantly;
-  `rincon status` aggregator recommended as the operator-facing entry
-  point. Full proposal at `docs/planning/ACTION_SURFACE.md`.
-- VISION.md three known-stale spots are corrected (harness list,
-  just-recipe paragraph, review_file output column).
-- Source tree converted from tabs to spaces (commit `464a41d`). Claude's
-  Edit tool cannot reliably match tab-indented Go code, so spaces are
-  the working format on master. This deviates from gofmt convention.
-  The reconciliation path is not yet decided: options include a
-  pre-commit hook that re-tabs before gofmt, a release branch that
-  runs gofmt before tagging, or accepting the deviation permanently.
-  The decision can wait until an external consumer (module import,
-  goreleaser, etc.) actually cares about formatting.
+- Foundation is in place: repo discovery, config defaults, tick lock, outcome
+  recording, and state persistence work
+- Route resolution logic is consolidated (`internal/route` package), unblocking
+  context-budget work and reducing coupling
+- Tests run fast: diagnostics integration tests reduced from 24+ to ~14 seconds
+  via deterministic sampling; smoke tests run in ~100ms
+- Adapter interface can list and update comments; all four forges support the
+  operation
+- Token prediction foundation exists: cost estimation, calibration store,
+  real-usage reporting for pi harnesses
 
-What we still want, unchanged:
+**What we still want:**
 
-- One harness/provider/model route proven per capability before
-  expanding.
-- Issue-first Tier A path stays the proof template.
-- Free-tier-friendly defaults: routes that work without a paid key.
+- Repeated ticks do not spam the forge (idempotent sync, dedup by marker)
+- Failures and no-op outcomes are visible and retryable (outcome classification,
+  state recording)
+- Running unattended is safe (lock semantics, clean worktree checks, credential
+  isolation)
 
-What has sharpened:
+**What has changed since last stair:**
 
-- Pi is the default agentic harness for both Tier A and Tier B.
-  `pi-ask` validated on Tier A, `pi-nav` validated on Tier B (both
-  scored 5/5/5/5 on mistral-large-latest). See `docs/HARNESS_COMPARISON.md`.
-- Dirac is not viable on any tier (DB-001 through DB-007). Pi's
-  `--no-tools` / `--tools <allowlist>` knobs make it strictly more
-  flexible than dirac's always-on tool layer. See `docs/DIRAC.md`.
-- Opencode shares dirac's DB-005 exit-code bug (exits 0 on provider
-  errors). Pi does not.
-- `scan_repo` is proven as the first Tier B capability: pi-nav +
-  mistral produced a clean structured report with 4 actionable findings.
-- `scan_repo` prompt uses the `spelling_grammar`-style structured
-  recommendation/finding-count contract, validated by Rincon before
-  accepting success.
-- `review_file` is the second issue-emitting Tier A capability, also
-  using the structured contract. Three users now share that shape
-  (`spelling_grammar`, `scan_repo`, `review_file`) — stable enough to
-  treat as the canonical contract for issue-emitting capabilities.
-- `artifact` joins `file`, `files`, `diff`, and `none` in the input-
-  shape dispatch. `triage_issue` is the first capability to use it: a
-  forge `Read()` plus a small header/body formatter, keyed on `id=`.
-- `comment` output channel ships (no dedup; appends per run). The
-  managed body carries the rincon marker so a future stair can add
-  update-in-place. `triage_issue` is now end-to-end: prefetch → harness
-  walk → Rincon-posted comment.
-- `rincon status` ships as the operator-facing readiness summary. It is
-  a thin aggregator over existing probes: harness PATH status, provider
-  key presence, forge config, capability state counts, plus
-  `verbose=1` for the full reachability matrix.
+- R-Cap-1, R-Cap-2, R-Cap-3 complete; S4 now unblocked
+- Refactor 1 resolved a critical seam in route logic; now a single authority
+  (`internal/route`) serves harness, diagnostics, and reachability
+- S0 (slow tests) exposed and removed a test bottleneck via sampling, making
+  local development faster
+- Foundation work (QuickWin 0, Refactor 1) unblocked the close-the-loop phase
 
-## Dependency Map
+**The immediate gap:** can Rincon wake up repeatedly without degrading the repo?
+That requires idempotent sync first, then state visibility, then safe unattended
+execution.
+
+## Main Spine
 
 ```text
-Immediate                Short-term                Medium-term
-─────────                ──────────                ───────────
-Stair 6b ── pull_request  Stair 8 ── MVP-5 daily
-   output channel             loop (rincon tick)
-   │                         │
-   v                         v
-(worktree/branch          (state.json + scheduler
- lifecycle; pairs with     + tick action)
- Stair 8 worktree work)
-
-Sideways/parallel:
-  S3  ── RouteResolution `Resolved*` population (gateway resolution)
-  6c  ── comment dedup (ListComments + UpdateComment adapter surface)
-  S6  ── harness override merge semantics (parked)
-  S7  ── Vercel AI Gateway catalog/provider entry (parked)
+Stair 1 ── idempotent forge sync (CURRENT)
+   |
+   v
+Stair 2 ── outcome classification + retry state
+   |
+   v
+Stair 3 ── unattended runner contract
+   |
+   v
+MVP checkpoint ── one repo can run repeated scheduled ticks credibly
+   |
+   v
+Enhance the loop
+   |
+   v
+Stair 4 ── route readiness for tick (context-budget routing)
+   |
+   v
+Stair 5 ── second queue/source shape
+   |
+   v
+Stair 6 ── PR output / write-capable loop
 ```
 
-Main spine: 6b → 8. S3, 6c, S6, and S7 are sideways stairs that
-fire when blocked, when bandwidth allows, or when a concrete user
-report makes the issue urgent.
+Sideways stairs available when they unblock or clarify the spine:
 
-## Stair 6b — `pull_request` output channel
+- S1: RouteResolution `Resolved*` population (gateway truth)
+- S2: harness override merge semantics (config UX)
+- S3: Vercel AI Gateway provider (once inference works)
+- S4: capability query tool, e.g. `rincon capabilities cap=name` (debug; now UNBLOCKED)
+- S5: readiness data model (facts beneath status/diagnostics/reachability)
 
-`comment` is shipped (Stair 6, no-dedup). `pull_request` is the heavier
-half — it requires the worktree/branch lifecycle that Stair 8 also
-needs, so the two should land near each other.
+## Stair 1 — Idempotent Forge Sync
 
-Open shape question inherited from earlier planning:
+**Goal:** repeated unattended runs update existing Rincon-managed artifacts
+instead of appending duplicates.
 
-- PR re-run behavior: update branch in place, or close-and-replace?
+**Why this is first:** a loop that can spam the collaboration surface is not
+closed. Idempotent sync is the difference between a demo and something a
+maintainer can schedule.
 
-Unblocks `propose_fix` and `housekeeping_pr`.
+**Work:**
 
-## Sideways: Stair 6c — comment dedup
+- Define the hidden marker/dedup key for comment output: queue source + work
+  item id + capability + input hash
+- Make `triage_issue` comment output update in place on the selected issue
+- Use `ListComments()` + `UpdateComment()` adapter methods (already added; all
+  four forges support them)
+- Document which output channels are idempotent (comment) and which are
+  append-only (issue body)
+- Align existing issue marker behavior with new dedup rules
 
-`comment` ships without dedup: every successful run appends a new
-comment. The body already carries the rincon marker, so the lookup
-side is the missing piece. Needs adapter surface:
+**Success:**
 
-- `ListComments(artifact, id) ([]Comment, error)`
-- `UpdateComment(commentID, body) error`
+- running `rincon tick` twice against the same selected issue updates one
+  Rincon-managed comment, not creates a second
+- a missing old comment creates exactly one new comment
+- per-forge behavior differences are documented
 
-across gh / glab / fj / tea. Fire when a user reports comment spam, or
-before unattended cadence (Stair 8) is the default.
+**Effort estimate:** 4–6 hours (marker design, comment update logic, test
+coverage)
 
-Working-doc impact: `internal/adapter/*.go`, `docs/CAPABILITIES.md`
-"Forge output" section.
+**Blockers/dependencies:** None. Comment interface is in place.
 
-## Stair 8 — MVP-5 daily loop (`rincon tick`)
+## Stair 2 — Outcome Classification And Retry State
 
-The largest medium-term slab. Per `MVP.md`:
+**Goal:** state records what happened in a way the next tick can use.
 
-- `state.json` schema and atomic writes (`internal/state`).
-- Scheduler gate (`internal/scheduler`) — what's due, what to skip.
-- `rincon tick` action: load state → gate → pick capability → RunDo
-  → record.
-- Per-repo run lock under `.rincon/`.
-- Adaptive nap on rate-limit cycles.
-- Systemd timer wrapper for unattended cadence.
+**What it solves:** failures and no-op outcomes become visible without reading
+raw logs; rate limits defer future work instead of creating repeated failed runs.
 
-Success: a user-systemd timer firing hourly across multiple repos,
-producing forge artifacts overnight, with rate limits handled as
-retries rather than errors.
+**What we need:**
 
-Working-doc impact: large. New working docs likely (`docs/SCHEDULER.md`,
-`docs/STATE.md`); `docs/CLI.md` grows `tick` and lock semantics;
-`docs/RINCON_WALKTHRU.md` gains the unattended-loop story.
+- classify outcomes as: `success`, `no_work`, `no_findings`, `timeout`,
+  `rate_limited`, `provider_error`, `policy_violation`, `hard_failure`
+- extend `.rincon/state.json` to record classification, retry counters, next
+  eligible run time
+- decide behavior when the same issue fails repeatedly
 
-## Sideways: Stair S3 — RouteResolution `Resolved*` population
+**Success:**
 
-The `RouteResolution` struct in `internal/harness/harness.go` has
-truthful `RequestedProvider`/`RequestedModel` values for qualified and
-unqualified model strings. `RequestedProvider` is inferred from the
-effective model when the model has a known provider prefix, otherwise it
-falls back to the harness provider.
+- state is still small enough for a human to inspect
+- the next tick can use state to avoid repeating the same mistake
+- rate limits defer work instead of creating forge noise
 
-`ResolvedProvider` and `ResolvedModel` still stay empty until
-harness-specific stdout parsing or another resolution source lands. This
-matters for gateway providers like openrouter — when `openrouter/free`
-resolves to `minimax/minimax-m2.5:free`, the user should see that.
+**Effort estimate:** 3–4 hours (state schema, classification logic, retry
+tracking)
 
-Open question: should resolution come from harness stdout parsing
-(brittle, harness-specific) or from a post-run provider-side query
-(slower, requires extra API call)?
+**Depends on:** Stair 1 (needs clean state boundaries between runs)
 
-Working-doc impact: `docs/DATA_MODEL.md` § "Not reliable
-enough yet" loses an entry; `docs/CAPABILITIES.md` outcome example
-grows the resolved fields.
+## Stair 3 — Unattended Runner Contract
 
-## Parked: Stair S7 — Vercel AI Gateway provider
+**Goal:** `rincon tick` is suitable for cron/systemd/manual repetition.
 
-Vercel AI Gateway remains a good future gateway-provider entry:
+**What it solves:** repeated scheduled invocations do not overlap; stale locks
+are diagnosable; read-only loop leaves no local cleanup task.
 
-- public model discovery at `https://ai-gateway.vercel.sh/v1/models`
-- canonical auth env var `AI_GATEWAY_API_KEY`
-- $5/month included AI Gateway Credits on the free tier
-- all models available on the free tier, paid per request from credits
-- useful low-cost routes such as `deepseek/deepseek-v4-flash`
+**What we need:**
 
-It is parked because the local team currently authenticates to
-`/v1/credits` but receives `customer_verification_required` on inference.
-The account should qualify for free credits, but something appears
-blocked on Vercel's side. Docs and chatbot guidance suggest a failed or
-pending small card verification charge is possible. Hobby accounts do
-not get direct support for this path and are redirected to community
-support.
+- define stale-lock behavior and recovery
+- add clean-worktree preflight when configured for write-capable routes
+- verify the agent process receives only the context and credentials it needs
+- document the minimal timer invocation contract
 
-Do not buy AI Gateway Credits as an activation workaround. Vercel's
-pricing docs say that buying credits transitions the account to the paid
-tier and the monthly free credit no longer applies.
+**Success:**
 
-Unpark when:
+- running `rincon tick` multiple times via cron works safely
+- stale locks can be diagnosed and recovered without manual intervention
+- operator sees a clear contract for what they need to set up
 
-- a tiny Gateway inference request succeeds with `AI_GATEWAY_API_KEY`
-- `/v1/credits` reports usable free credit or nonzero usage
-- `docs/VERCEL.md` is updated with the working activation path
+**Effort estimate:** 4–5 hours (lock semantics, preflight checks, docs)
 
-Working-doc impact: `internal/provider/providers.config`,
-`docs/FREE_TIER.md`, `docs/LLM_SETUP.md` if an `llm` route exists,
-and `docs/VERCEL.md`.
+**Depends on:** Stair 2 (needs state to distinguish fresh vs. stale runs)
 
-## Parked: Stair S6 — harness override merge semantics
+## MVP Checkpoint
 
-`.rincon.toml` per-harness overrides currently replace the embedded
-entry wholesale. That means users must copy a complete harness block to
-tweak one field.
+When Stairs 1, 2, 3 are done, the first MVP is reached. The sequence should be
+boring:
 
-No user has hit this yet, so this stays parked. Field-merge semantics
-should be designed only after a concrete override story appears.
+```sh
+cd target-repo
+rincon init
+$EDITOR .rincon.toml RINCON.md
+rincon status
+rincon tick
+rincon tick  # updates comment, not duplicate
+```
 
-Working-doc impact: `docs/HARNESS_TUNING.md` per-repo override section.
+Expected: config is discovered, one issue is selected, capability runs,
+Rincon-managed comment is created then updated, outcome and state explain what
+happened, no worktree cleanup is required, command shape is ready for a timer.
 
-## Working Rule
+## Sideways R-Cap-1 — Optimize Capability Lookup & Caching
 
-When a stair is climbed:
+**Status: ✅ COMPLETE**
 
-- delete the stair from this doc (it is now history, not plan).
-- update the working docs listed in that stair's "Working-doc impact".
-- add a one-line note to `docs/PROPOSAL_LOG.md` if the stair changed
-  shipped behavior.
-- redraw the dependency map honestly from the new vantage point.
-- add newly discovered active gaps here as stairs, not in a separate
-  tracker.
+## Sideways R-Cap-2 — Extract Capability Query Interface
 
-This doc holds only what is ahead. The past lives in the working docs.
+**Status: ✅ COMPLETE**
+
+## Sideways R-Cap-3 — Partition do.go Into Logical Units
+
+**Status: ✅ COMPLETE**
+
+## Sideways S4 — Capability Query Tool
+
+**Status: 🔓 UNBLOCKED** (R-Cap-1 ✅ R-Cap-2 ✅)
+
+**Goal:** debug tool to understand capability availability and route choices.
+
+**Problem:** discovering which capabilities are runnable, why others are not,
+which harnesses support a given capability — currently requires reading docs or
+grepping output.
+
+**Work:**
+
+- add `capabilities cap=PATTERN` subcommand to CLI
+- pattern matching: `cap=triage_issue` (exact), `cap=*_pr` (glob), `cap=*` (all)
+- filtering: `cap=NAME tier=B input=file output=issue state=runnable`
+- output format: for each matching capability:
+  - name, tier, input, output, summary
+  - available harnesses (from status) with paths
+  - unavailable harnesses (from priority list) with reason
+  - execution state (runnable, no_harness, planned, broken)
+  - prompt preview (first 100 chars)
+
+**Success:**
+
+- `rincon capabilities cap=triage_issue` shows full detail: I/O, available
+  harnesses, why each unavailable one cannot run
+- `rincon capabilities cap=*_pr` lists all PR-generating capabilities and their
+  runnable status
+- pattern matching is fast (O(1) per capability via R-Cap-1)
+
+**Effort estimate:** 2–3 hours (after R-Cap-1 & R-Cap-2)
+
+## Stair 4 — Route Readiness For Tick
+
+**Goal:** `tick` can explain and eventually choose a runnable capability route
+from the user's actual setup and the selected work item's context demand.
+
+**Unblocked by:** Refactor 1 (route resolution now has a single authority)
+
+**What it solves:** when `tick` cannot run, the user sees the missing
+prerequisite (auth, harness, model, context); when multiple routes exist, the
+chosen route is explainable.
+
+**Key pieces already in place:**
+
+- token prediction: cost estimation, calibration store, real-usage reporting
+- embedded provider/model catalog with cost data
+- route resolution consolidated in `internal/route`
+
+**Remaining work:**
+
+- context-budget routing decision logic (fit / summarize / retrieve / split /
+  reject)
+- per-capability local route readiness (installed, configured, authenticated,
+  runnable, proven, failed)
+- distinguish route eligibility from route quality
+- populate `RouteResolution.Resolved*` for gateway/harness truth
+- merge state facts (retry/rate-limit) into route eligibility
+
+**Effort estimate:** 6–8 hours (routing logic, readiness per-capability,
+integration)
+
+**Depends on:** Stair 3 (needs stable state before routing decisions)
+
+## Stair 5 — Second Queue Or Source Shape
+
+**Goal:** prove the loop is not hard-coded to one forge-label workflow.
+
+**What it solves:** demonstrates that queue abstraction is real, not accidental.
+
+**Candidate slices:**
+
+- scheduled capability from `.rincon.toml`, probably `scan_repo`
+- unchecked task item from `RINCON.md`
+- alternate forge query, such as PR triage
+
+**Decision rule:** pick the source that adds the most product confidence with
+the least new machinery. Do not build a full queue DSL before the second source
+proves the abstraction.
+
+**Success:**
+
+- queue normalization handles at least two real sources
+- each source records enough identity for idempotent sync and retry state
+- docs tell users which source is authoritative
+
+**Effort estimate:** 3–4 hours (new source integration, queue normalization)
+
+**Depends on:** Stair 3 (needs retry state to handle diverse sources)
+
+## Stair 6 — PR Output / Write-Capable Loop
+
+**Goal:** Rincon can safely publish code changes as a pull request.
+
+**What it solves:** closes the loop for write-capable capabilities like
+`propose_fix` or `housekeeping_pr`.
+
+**What we need:**
+
+- worktree/branch lifecycle
+- branch naming and cleanup
+- push policy from `.rincon.toml`
+- PR create/update adapter behavior
+- commit/collapse policy
+- guardrail enforcement for allowed/blocked paths
+
+**Success:**
+
+- a configured write-capable run opens or updates one labeled PR
+- a failed run leaves no local cleanup task for the user
+- blocked path or dirty-worktree violations are recorded and not pushed
+
+**Effort estimate:** 6–8 hours (worktree logic, PR lifecycle, guardrails)
+
+**Depends on:** Stair 5 (PR writes should not block other queue sources)

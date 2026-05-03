@@ -43,6 +43,28 @@ Prints the action list. No args, no side effects.
 
 ---
 
+## Phase 0b — Initialize A Target Repo
+
+From inside the repository Rincon should manage:
+
+```sh
+rincon init
+```
+
+This creates any missing repo-local control-plane files without overwriting
+existing ones:
+
+```text
+.rincon.toml
+.rincon/outcomes/
+RINCON.md
+```
+
+If git remotes identify a known forge, the generated `.rincon.toml` includes
+the inferred `[forge]` block.
+
+---
+
 ## Phase 1 — See
 
 These commands read local state only. No network, no auth, no config
@@ -57,6 +79,7 @@ rincon status
 ```
 Rincon Status
 
+[project]      /home/user/src/repo (config: /home/user/src/repo/.rincon.toml)
 [harnesses]    13/13 on PATH
 [provider keys] 7/8 set (missing: OPENAI_API_KEY)
 [forge]        github repo=owner/repo
@@ -71,6 +94,26 @@ For the full reachability matrix in the same report:
 ```sh
 rincon status verbose=1
 ```
+
+### What would Rincon work on next?
+
+```sh
+rincon tick dry_run=1
+```
+
+```
+tick: selected work item
+  source:     forge_issue
+  capability: triage_issue
+  artifact:   issue
+  id:         17
+  url:        https://github.com/owner/repo/issues/17
+  title:      Example queued issue
+```
+
+Without `dry_run=1`, `tick` takes the repo lock, runs the selected
+`triage_issue`, posts its comment output, writes an outcome, and records
+`.rincon/state.json`.
 
 ### What tools are available
 
@@ -502,7 +545,7 @@ you can judge output quality.
 |---|---|
 | Tier B capabilities (`scan_repo`, `propose_fix`, etc.) | `planned` — require tool use; current `do` path is Tier A only |
 | `comment` and `pull_request` output kinds | deferred — Tier A uses `report` or `issue` only |
-| Scheduled / automated runs | not yet — requires `rincon tick`; see `docs/planning/MVP.md` |
+| Scheduled / automated runs | partial — `rincon tick` can run one wake/select/run/sync/record cycle; scheduler packaging is next |
 | `rincon harnesses` debug view | not yet wired |
 
 ---

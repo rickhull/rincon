@@ -13,6 +13,9 @@ import (
   "github.com/rickhull/rincon/internal/capabilities"
   "github.com/rickhull/rincon/internal/cli"
   "github.com/rickhull/rincon/internal/config"
+  "github.com/rickhull/rincon/internal/harness/input"
+  "github.com/rickhull/rincon/internal/harness/output"
+  "github.com/rickhull/rincon/internal/harness/validate"
 )
 
 func compileFakeGH(t *testing.T) string {
@@ -121,16 +124,16 @@ func TestRunDoScanRepoUsesPromptOnlyInput(t *testing.T) {
 
 func TestResolveExecTimeoutPrecedence(t *testing.T) {
   hc := &config.HarnessConfig{TimeoutSeconds: 30}
-  if got := resolveExecTimeout(5, hc, 10); got != 5 {
+  if got := input.ResolveTimeout(5, hc, 10); got != 5 {
     t.Fatalf("capability timeout precedence = %d, want 5", got)
   }
-  if got := resolveExecTimeout(0, hc, 10); got != 30 {
+  if got := input.ResolveTimeout(0, hc, 10); got != 30 {
     t.Fatalf("harness timeout precedence = %d, want 30", got)
   }
-  if got := resolveExecTimeout(0, &config.HarnessConfig{}, 10); got != 10 {
+  if got := input.ResolveTimeout(0, &config.HarnessConfig{}, 10); got != 10 {
     t.Fatalf("cfg timeout precedence = %d, want 10", got)
   }
-  if got := resolveExecTimeout(0, nil, 0); got != 900 {
+  if got := input.ResolveTimeout(0, nil, 0); got != 900 {
     t.Fatalf("fallback timeout = %d, want 900", got)
   }
 }
@@ -224,7 +227,7 @@ func TestRunDoStdinPipe(t *testing.T) {
 }
 
 func TestPrepareInputNone(t *testing.T) {
-  got, err := prepareInput(capabilities.InputNone, &cli.Config{}, "")
+  got, err := input.Prepare(capabilities.InputNone, &cli.Config{}, "")
   if err != nil || got.Body != "" || got.Kind != capabilities.InputNone || got.Hash == "" {
     t.Errorf("prepareInput(none) = (%+v, %v)", got, err)
   }
@@ -237,7 +240,7 @@ func TestPrepareInputFiles(t *testing.T) {
   _ = writeFile(a, "alpha")
   _ = writeFile(b, "beta")
   cfg := &cli.Config{Files: a + "," + b}
-  got, err := prepareInput(capabilities.InputFiles, cfg, dir)
+  got, err := input.Prepare(capabilities.InputFiles, cfg, dir)
   if err != nil {
     t.Fatal(err)
   }
@@ -281,7 +284,7 @@ func TestPrepareInputDiffDefaultBranchFallsBackToMaster(t *testing.T) {
   }
   run("git", "commit", "-am", "feature")
 
-  got, err := prepareInput(capabilities.InputDiff, &cli.Config{}, dir)
+  got, err := input.Prepare(capabilities.InputDiff, &cli.Config{}, dir)
   if err != nil {
     t.Fatal(err)
   }
@@ -294,15 +297,13 @@ func TestPrepareInputDiffDefaultBranchFallsBackToMaster(t *testing.T) {
 }
 
 func TestForgeIssueBody(t *testing.T) {
-  outcome := Outcome{
+  body := output.IssueBody(output.Body{
     Capability: "spelling_grammar",
-    Output:     "issue",
     InputRef:   "docs/RINCON_WALKTHRU.md",
     InputHash:  "sha256:abc",
     Harness:    "llm",
     Summary:    "typo list",
-  }
-  body := forgeIssueBody(outcome, true)
+  }, true)
   if !strings.Contains(body, "Capability: spelling_grammar") {
     t.Fatalf("body missing capability: %q", body)
   }
@@ -312,37 +313,41 @@ func TestForgeIssueBody(t *testing.T) {
 }
 
 func TestManagedForgeIssueBodyLeavesMarkerForAdapter(t *testing.T) {
-  outcome := Outcome{
+  body := output.ManagedIssueBody(output.Body{
     Capability: "spelling_grammar",
-    Output:     "issue",
     InputRef:   "docs/RINCON_WALKTHRU.md",
     InputHash:  "sha256:abc",
     Harness:    "llm",
     Summary:    "typo list",
-  }
-  body := managedForgeIssueBody(outcome)
-  if !strings.Contains(body, managedIssueStart) || !strings.Contains(body, managedIssueEnd) {
+  })
+  if !strings.Contains(body, output.ManagedIssueStart) || !strings.Contains(body, output.ManagedIssueEnd) {
     t.Fatalf("body missing managed block: %q", body)
   }
-  if strings.Contains(body, issueMarker(outcome)) {
+  if strings.Contains(body, output.IssueMarker(output.Body{
+    Capability: "spelling_grammar",
+    InputHash:  "sha256:abc",
+  })) {
     t.Fatalf("managed body should not include dedup marker before adapter append: %q", body)
   }
 }
 
 func TestUpdateForgeIssueBodyReplacesManagedBlockAndPreservesHumanText(t *testing.T) {
-  oldOutcome := Outcome{
+  oldBody := output.Body{
     Capability: "spelling_grammar",
-    Output:     "issue",
     InputRef:   "docs/OLD.md",
     InputHash:  "sha256:abc",
     Summary:    "old typo list",
   }
-  newOutcome := oldOutcome
-  newOutcome.Summary = "new typo list"
-  marker := issueMarker(newOutcome)
-  existing := "human note\n\n" + managedForgeIssueBody(oldOutcome) + "\n\n" + marker
+  newBody := output.Body{
+    Capability: "spelling_grammar",
+    InputRef:   "docs/OLD.md",
+    InputHash:  "sha256:abc",
+    Summary:    "new typo list",
+  }
+  marker := output.IssueMarker(newBody)
+  existing := "human note\n\n" + output.ManagedIssueBody(oldBody) + "\n\n" + marker
 
-  body := updateForgeIssueBody(existing, newOutcome, marker)
+  body := output.UpdateIssueBody(existing, newBody, marker)
   if !strings.Contains(body, "human note") {
     t.Fatalf("human text not preserved: %q", body)
   }
@@ -357,10 +362,8 @@ func TestUpdateForgeIssueBodyReplacesManagedBlockAndPreservesHumanText(t *testin
 func TestIssueTitleNormalizesRepoRelativePath(t *testing.T) {
   dir := t.TempDir()
   input := filepath.Join(dir, "docs", "RINCON_WALKTHRU.md")
-  entry, _ := capabilities.FindEntry("spelling_grammar")
-  outcome := Outcome{InputRef: input}
 
-  got := issueTitle(entry, outcome, dir)
+  got := output.IssueTitle("spelling_grammar", input, dir)
   want := "rincon: spelling_grammar findings in docs/RINCON_WALKTHRU.md"
   if got != want {
     t.Fatalf("issueTitle = %q, want %q", got, want)
@@ -416,7 +419,10 @@ func TestMaybeWriteForgeOutputUpdatesIssueByMarker(t *testing.T) {
     Harness:    "llm",
     Summary:    "typo list",
   }
-  t.Setenv("FAKEGH_ISSUE_BODY", issueMarker(outcome))
+  t.Setenv("FAKEGH_ISSUE_BODY", output.IssueMarker(output.Body{
+    Capability: outcome.Capability,
+    InputHash:  outcome.InputHash,
+  }))
   var out bytes.Buffer
   if err := maybeWriteForgeOutput(cfg, dir, entry, &outcome, &out); err != nil {
     t.Fatal(err)
@@ -492,77 +498,77 @@ func TestMaybeWriteForgeOutputSkipsNoFindings(t *testing.T) {
 }
 
 func TestShouldSkipIssue(t *testing.T) {
-  if !shouldSkipIssue("Recommendation: no_issue\nFinding count: 0\n") {
+  if !validate.ShouldSkipIssue("Recommendation: no_issue\nFinding count: 0\n") {
     t.Fatal("expected explicit no_issue recommendation to skip issue creation")
   }
-  if shouldSkipIssue("Recommendation: no_issue\nFinding count: 2\n") {
+  if validate.ShouldSkipIssue("Recommendation: no_issue\nFinding count: 2\n") {
     t.Fatal("expected inconsistent no_issue with findings to create issue")
   }
-  if shouldSkipIssue("Recommendation: no_issue\nFinding count: 0\n\n| lines | exact text | suggested correction | note |") {
+  if validate.ShouldSkipIssue("Recommendation: no_issue\nFinding count: 0\n\n| lines | exact text | suggested correction | note |") {
     t.Fatal("expected inconsistent no_issue with body to create issue")
   }
-  if shouldSkipIssue("Recommendation: create_issue\nFinding count: 2\n\n| lines | exact text | suggested correction | note |") {
+  if validate.ShouldSkipIssue("Recommendation: create_issue\nFinding count: 2\n\n| lines | exact text | suggested correction | note |") {
     t.Fatal("expected create_issue recommendation to allow issue creation")
   }
 }
 
 func TestFindingRecommendationFromSummary(t *testing.T) {
-  rec, ok := findingRecommendationFromSummary("Recommendation: create_issue\nFinding count: 2\n\n| lines | exact text | suggested correction | note |\n")
+  rec, count, ok := validate.FindingRecommendationFromSummary("Recommendation: create_issue\nFinding count: 2\n\n| lines | exact text | suggested correction | note |\n")
   if !ok {
     t.Fatal("expected finding recommendation")
   }
-  if rec.Recommendation != FindingRecommendationCreateIssue || rec.FindingCount != 2 || !rec.HasBody {
-    t.Fatalf("findingRecommendationFromSummary = %+v", rec)
+  if rec != validate.RecommendationCreateIssue || count != 2 || !validate.HasBodyAfterFindingCountLine("Recommendation: create_issue\nFinding count: 2\n\n| lines | exact text | suggested correction | note |\n") {
+    t.Fatalf("findingRecommendationFromSummary = %q, %d", rec, count)
   }
-  rec, ok = findingRecommendationFromSummary("Recommendation: no_issue\nFinding count: 0\n")
+  rec, count, ok = validate.FindingRecommendationFromSummary("Recommendation: no_issue\nFinding count: 0\n")
   if !ok {
     t.Fatal("expected no_issue recommendation")
   }
-  if rec.Recommendation != FindingRecommendationNoIssue || rec.FindingCount != 0 || rec.HasBody {
-    t.Fatalf("findingRecommendationFromSummary = %+v", rec)
+  if rec != validate.RecommendationNoIssue || count != 0 || validate.HasBodyAfterFindingCountLine("Recommendation: no_issue\nFinding count: 0\n") {
+    t.Fatalf("findingRecommendationFromSummary = %q, %d", rec, count)
   }
-  rec, ok = findingRecommendationFromSummary("Aider v0.86.2\nModel: test\n\nRecommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n")
+  rec, count, ok = validate.FindingRecommendationFromSummary("Aider v0.86.2\nModel: test\n\nRecommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n")
   if !ok {
     t.Fatal("expected recommendation after harness banner")
   }
-  if rec.Recommendation != FindingRecommendationCreateIssue || rec.FindingCount != 1 || !rec.HasBody {
-    t.Fatalf("banner findingRecommendationFromSummary = %+v", rec)
+  if rec != validate.RecommendationCreateIssue || count != 1 || !validate.HasBodyAfterFindingCountLine("Aider v0.86.2\nModel: test\n\nRecommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n") {
+    t.Fatalf("banner findingRecommendationFromSummary = %q, %d", rec, count)
   }
-  if _, ok := findingRecommendationFromSummary("Recommendation: no_issue\n"); ok {
+  if _, _, ok := validate.FindingRecommendationFromSummary("Recommendation: no_issue\n"); ok {
     t.Fatal("expected missing finding count to fail parsing")
   }
 }
 
 func TestValidateCapabilityOutput(t *testing.T) {
   scanRepo, _ := capabilities.FindEntry("scan_repo")
-  if got := validateCapabilityOutput(scanRepo, "Recommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/A.md | section | stale command | update it |\n"); got != FailureNone {
+  if got := validate.CapabilityOutput(scanRepo, "Recommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/A.md | section | stale command | update it |\n"); got != "" {
     t.Fatalf("valid scan_repo output failure_class=%q", got)
   }
-  if got := validateCapabilityOutput(scanRepo, "Recommendation: no_issue\nFinding count: 0\n"); got != FailureNone {
+  if got := validate.CapabilityOutput(scanRepo, "Recommendation: no_issue\nFinding count: 0\n"); got != "" {
     t.Fatalf("valid no_issue scan_repo output failure_class=%q", got)
   }
-  if got := validateCapabilityOutput(scanRepo, "## Findings\n1. vague finding\n"); got != FailureInvocation {
-    t.Fatalf("malformed scan_repo output failure_class=%q, want %q", got, FailureInvocation)
+  if got := validate.CapabilityOutput(scanRepo, "## Findings\n1. vague finding\n"); got != "invocation" {
+    t.Fatalf("malformed scan_repo output failure_class=%q, want %q", got, "invocation")
   }
-  if got := validateCapabilityOutput(scanRepo, "Recommendation: no_issue\nFinding count: 0\n\n| file | area | finding | recommended follow-up |\n"); got != FailureInvocation {
-    t.Fatalf("inconsistent no_issue scan_repo output failure_class=%q, want %q", got, FailureInvocation)
+  if got := validate.CapabilityOutput(scanRepo, "Recommendation: no_issue\nFinding count: 0\n\n| file | area | finding | recommended follow-up |\n"); got != "invocation" {
+    t.Fatalf("inconsistent no_issue scan_repo output failure_class=%q, want %q", got, "invocation")
   }
   multi := "Recommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/A.md | section | stale command | update it |\n\nRecommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/B.md | section | stale command | update it |\n"
-  if got := validateCapabilityOutput(scanRepo, multi); got != FailureInvocation {
-    t.Fatalf("multi-response scan_repo output failure_class=%q, want %q", got, FailureInvocation)
+  if got := validate.CapabilityOutput(scanRepo, multi); got != "invocation" {
+    t.Fatalf("multi-response scan_repo output failure_class=%q, want %q", got, "invocation")
   }
 }
 
 func TestRecommendationFromSummary(t *testing.T) {
-  rec, ok := recommendationFromSummary("Recommendation: create_issue\nFinding count: 2\n")
-  if !ok || rec != FindingRecommendationCreateIssue {
+  rec, ok := validate.RecommendationFromSummary("Recommendation: create_issue\nFinding count: 2\n")
+  if !ok || rec != validate.RecommendationCreateIssue {
     t.Fatalf("recommendationFromSummary(create_issue) = %q, %v", rec, ok)
   }
-  rec, ok = recommendationFromSummary("Recommendation: no_issue\nFinding count: 0\n")
-  if !ok || rec != FindingRecommendationNoIssue {
+  rec, ok = validate.RecommendationFromSummary("Recommendation: no_issue\nFinding count: 0\n")
+  if !ok || rec != validate.RecommendationNoIssue {
     t.Fatalf("recommendationFromSummary(no_issue) = %q, %v", rec, ok)
   }
-  if _, ok := recommendationFromSummary("Finding count: 0\n"); ok {
+  if _, ok := validate.RecommendationFromSummary("Finding count: 0\n"); ok {
     t.Fatal("expected missing recommendation to return ok=false")
   }
 }
@@ -576,11 +582,11 @@ func TestNoFindingsSummary(t *testing.T) {
     "Finding count: 0",
   }
   for _, tc := range cases {
-    if !noFindingsSummary(tc) {
-      t.Fatalf("noFindingsSummary(%q) = false, want true", tc)
+    if !validate.NoFindingsSummary(tc) {
+      t.Fatalf("NoFindingsSummary(%q) = false, want true", tc)
     }
   }
-  if noFindingsSummary("Issue count: 2\n\n| lines | exact text | suggested correction | note |") {
+  if validate.NoFindingsSummary("Issue count: 2\n\n| lines | exact text | suggested correction | note |") {
     t.Fatal("expected non-zero issue count to be treated as findings")
   }
 }
@@ -721,12 +727,56 @@ func TestRouteResolutionCrossProvider(t *testing.T) {
   hc := &config.HarnessConfig{Provider: "openrouter"}
   cfg := &cli.Config{Model: "deepseek/deepseek-v4-flash"}
 
-  route := routeResolution(hc, cfg)
+  route := ResolveRoute(hc, cfg)
   if route.RequestedProvider != "deepseek" {
     t.Errorf("RequestedProvider=%q, want deepseek", route.RequestedProvider)
   }
   if route.RequestedModel != "deepseek/deepseek-v4-flash" {
     t.Errorf("RequestedModel=%q, want deepseek/deepseek-v4-flash", route.RequestedModel)
+  }
+}
+
+func TestRouteResolutionNormalizesHarnessProviderAlias(t *testing.T) {
+  hc := &config.HarnessConfig{Command: "gemini", Provider: "gemini"}
+  cfg := &cli.Config{}
+
+  route := ResolveRoute(hc, cfg)
+  if route.RequestedProvider != "google" {
+    t.Errorf("RequestedProvider=%q, want google", route.RequestedProvider)
+  }
+  if route.RequestedModel != "gemini-2.5-flash" {
+    t.Errorf("RequestedModel=%q, want gemini-2.5-flash", route.RequestedModel)
+  }
+  if route.ProviderSlug() != "google" {
+    t.Errorf("ProviderSlug=%q, want google", route.ProviderSlug())
+  }
+}
+
+func TestOutcomeModelUsesResolvedRouteDefault(t *testing.T) {
+  hc := &config.HarnessConfig{Provider: "openrouter"}
+  cfg := &cli.Config{}
+
+  route := ResolveRoute(hc, cfg)
+  model := route.QualifiedModel()
+  if model == "" {
+    model = route.RequestedModel
+  }
+  if model != "openrouter/free" {
+    t.Errorf("outcome model = %q, want openrouter/free", model)
+  }
+}
+
+func TestOutcomeModelUsesQualifiedRoute(t *testing.T) {
+  hc := &config.HarnessConfig{Provider: "openrouter"}
+  cfg := &cli.Config{Model: "deepseek/deepseek-v4-flash"}
+
+  route := ResolveRoute(hc, cfg)
+  model := route.QualifiedModel()
+  if model == "" {
+    model = route.RequestedModel
+  }
+  if model != "deepseek/deepseek-v4-flash" {
+    t.Errorf("outcome model = %q, want deepseek/deepseek-v4-flash", model)
   }
 }
 

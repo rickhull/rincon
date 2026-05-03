@@ -277,6 +277,46 @@ func (a *GHAdapter) Comment() (string, error) {
   return a.gh(subcmd, "comment", a.Config.ID, "--repo", repoArg, "--body", a.Config.CommentBody)
 }
 
+func (a *GHAdapter) ListComments(artifactID string) ([]Comment, error) {
+  if err := a.requireRepo(); err != nil {
+    return nil, err
+  }
+  subcmd, err := a.ArtifactSubcommand()
+  if err != nil {
+    return nil, err
+  }
+  repoArg := a.RepoSelector()
+  out, err := a.gh(subcmd, "comment", "list", artifactID, "--repo", repoArg, "--json", "id,body")
+  if err != nil {
+    return nil, err
+  }
+  var items []map[string]any
+  if err := json.Unmarshal([]byte(out), &items); err != nil {
+    return nil, err
+  }
+  comments := make([]Comment, 0, len(items))
+  for _, item := range items {
+    id, _ := stringField(item, "id")
+    body, _ := stringField(item, "body")
+    if id != "" {
+      comments = append(comments, Comment{ID: id, Body: body})
+    }
+  }
+  return comments, nil
+}
+
+func (a *GHAdapter) UpdateComment(commentID, body string) (string, error) {
+  if err := a.requireRepo(); err != nil {
+    return "", err
+  }
+  subcmd, err := a.ArtifactSubcommand()
+  if err != nil {
+    return "", err
+  }
+  repoArg := a.RepoSelector()
+  return a.gh(subcmd, "comment", "update", commentID, "--repo", repoArg, "--body", body)
+}
+
 func (a *GHAdapter) Update() error {
   if err := a.requireRepo(); err != nil {
     return err

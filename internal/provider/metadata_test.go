@@ -1,14 +1,12 @@
 package provider
 
 import (
+  "strings"
   "testing"
 )
 
 func TestAll(t *testing.T) {
-  items, err := All()
-  if err != nil {
-    t.Fatalf("All(): %v", err)
-  }
+  items := All()
   if len(items) == 0 {
     t.Fatal("All() returned empty")
   }
@@ -17,7 +15,7 @@ func TestAll(t *testing.T) {
     "openrouter": false,
     "anthropic":  false,
     "openai":     false,
-    "gemini":     false,
+    "google":     false,
     "groq":       false,
     "mistral":    false,
     "deepseek":   false,
@@ -36,10 +34,7 @@ func TestAll(t *testing.T) {
 }
 
 func TestLookup(t *testing.T) {
-  m, ok, err := Lookup("openrouter")
-  if err != nil {
-    t.Fatalf("Lookup(openrouter): %v", err)
-  }
+  m, ok := Lookup("openrouter")
   if !ok {
     t.Fatal("Lookup(openrouter) not found")
   }
@@ -57,25 +52,22 @@ func TestLookup(t *testing.T) {
   }
 }
 
-func TestLookupGemini(t *testing.T) {
-  m, ok, err := Lookup("gemini")
-  if err != nil {
-    t.Fatalf("Lookup(gemini): %v", err)
-  }
+func TestLookupGoogle(t *testing.T) {
+  m, ok := Lookup("google")
   if !ok {
-    t.Fatal("Lookup(gemini) not found")
+    t.Fatal("Lookup(google) not found")
   }
   if m.Kind != KindDirect {
-    t.Errorf("gemini kind = %q, want direct", m.Kind)
-  }
-  if m.APIBase != "https://generativelanguage.googleapis.com" {
-    t.Errorf("gemini api_base = %q", m.APIBase)
+    t.Errorf("google kind = %q, want direct", m.Kind)
   }
   if m.DefaultModel != "gemini-2.5-flash" {
-    t.Errorf("gemini default_model = %q", m.DefaultModel)
+    t.Errorf("google default_model = %q", m.DefaultModel)
   }
   if m.KeyEnv != "GEMINI_API_KEY" {
-    t.Errorf("gemini key_env = %q, want GEMINI_API_KEY", m.KeyEnv)
+    t.Errorf("google key_env = %q, want GEMINI_API_KEY", m.KeyEnv)
+  }
+  if m.Alias != "gemini" {
+    t.Errorf("google alias = %q, want gemini", m.Alias)
   }
 }
 
@@ -88,16 +80,13 @@ func TestLookupKeyEnv(t *testing.T) {
     {"groq", "GROQ_API_KEY"},
     {"anthropic", "ANTHROPIC_API_KEY"},
     {"openai", "OPENAI_API_KEY"},
-    {"gemini", "GEMINI_API_KEY"},
+    {"google", "GEMINI_API_KEY"},
     {"mistral", "MISTRAL_API_KEY"},
     {"deepseek", "DEEPSEEK_API_KEY"},
     {"xai", "XAI_API_KEY"},
   }
   for _, tc := range cases {
-    m, ok, err := Lookup(tc.provider)
-    if err != nil {
-      t.Fatalf("Lookup(%s): %v", tc.provider, err)
-    }
+    m, ok := Lookup(tc.provider)
     if !ok {
       t.Fatalf("Lookup(%s) not found", tc.provider)
     }
@@ -108,9 +97,9 @@ func TestLookupKeyEnv(t *testing.T) {
 }
 
 func TestLookupCatalogFields(t *testing.T) {
-  openai, _, err := Lookup("openai")
-  if err != nil {
-    t.Fatal(err)
+  openai, ok := Lookup("openai")
+  if !ok {
+    t.Fatal("Lookup(openai) not found")
   }
   if openai.Aliases["dirac"] != "openai-native" {
     t.Errorf("openai.aliases.dirac = %q, want openai-native", openai.Aliases["dirac"])
@@ -119,7 +108,10 @@ func TestLookupCatalogFields(t *testing.T) {
     t.Errorf("openai.prefix = %q", openai.Prefix)
   }
 
-  groq, _, _ := Lookup("groq")
+  groq, ok := Lookup("groq")
+  if !ok {
+    t.Fatal("Lookup(groq) not found")
+  }
   if groq.LLM == nil || groq.LLM.Plugin != "llm-groq" || !groq.LLM.NeedsRefresh {
     t.Errorf("groq.llm = %+v", groq.LLM)
   }
@@ -127,7 +119,10 @@ func TestLookupCatalogFields(t *testing.T) {
     t.Errorf("groq.llm.key_env = %q", groq.LLM.KeyEnv)
   }
 
-  zai, _, _ := Lookup("zai")
+  zai, ok := Lookup("zai")
+  if !ok {
+    t.Fatal("Lookup(zai) not found")
+  }
   if zai.Prefix != "zai/" {
     t.Errorf("zai.prefix = %q", zai.Prefix)
   }
@@ -141,17 +136,17 @@ func TestLookupCatalogFields(t *testing.T) {
 
 func TestSupportedBy(t *testing.T) {
   llm := SupportedBy("llm")
-  wantLLM := []string{"anthropic", "deepseek", "gemini", "groq", "mistral", "openrouter", "xai"}
+  wantLLM := []string{"anthropic", "deepseek", "google", "groq", "mistral", "openrouter", "xai"}
   if !equalStringSlices(llm, wantLLM) {
     t.Errorf("SupportedBy(llm) = %v, want %v", llm, wantLLM)
   }
   dirac := SupportedBy("dirac")
-  wantDirac := []string{"anthropic", "deepseek", "gemini", "groq", "mistral", "openai", "openrouter", "xai", "zai"}
+  wantDirac := []string{"anthropic", "deepseek", "google", "groq", "mistral", "openai", "openrouter", "xai", "zai"}
   if !equalStringSlices(dirac, wantDirac) {
     t.Errorf("SupportedBy(dirac) = %v, want %v", dirac, wantDirac)
   }
   aider := SupportedBy("aider")
-  wantAider := []string{"anthropic", "deepseek", "gemini", "groq", "mistral", "openrouter", "xai"}
+  wantAider := []string{"anthropic", "deepseek", "google", "groq", "mistral", "openrouter", "xai"}
   if !equalStringSlices(aider, wantAider) {
     t.Errorf("SupportedBy(aider) = %v, want %v", aider, wantAider)
   }
@@ -170,66 +165,88 @@ func equalStringSlices(a, b []string) bool {
 }
 
 func TestLookupNotFound(t *testing.T) {
-  _, ok, err := Lookup("nonexistent")
-  if err != nil {
-    t.Fatalf("Lookup(nonexistent): %v", err)
-  }
+  _, ok := Lookup("nonexistent")
   if ok {
     t.Error("Lookup(nonexistent) should not be found")
   }
 }
 
-func TestLookupAlias(t *testing.T) {
-  m, ok, err := LookupAlias("google")
-  if err != nil {
-    t.Fatalf("LookupAlias(google): %v", err)
-  }
-  if !ok {
-    t.Fatal("LookupAlias(google) not found")
-  }
-  if m.Key != "gemini" {
-    t.Errorf("LookupAlias(google).Key = %q, want gemini", m.Key)
-  }
-  if m.Alias != "google" {
-    t.Errorf("LookupAlias(google).Alias = %q, want google", m.Alias)
-  }
-}
-
-func TestLookupAliasNotFound(t *testing.T) {
-  _, ok, err := LookupAlias("nonexistent")
-  if err != nil {
-    t.Fatalf("LookupAlias(nonexistent): %v", err)
-  }
-  if ok {
-    t.Error("LookupAlias(nonexistent) should not be found")
-  }
-}
-
 func TestResolveKey(t *testing.T) {
   // By canonical key
-  m, ok, err := ResolveKey("gemini")
-  if err != nil {
-    t.Fatalf("ResolveKey(gemini): %v", err)
-  }
-  if !ok || m.Key != "gemini" {
-    t.Fatalf("ResolveKey(gemini) = %q, ok=%v", m.Key, ok)
-  }
-
-  // By alias
-  m, ok, err = ResolveKey("google")
-  if err != nil {
-    t.Fatalf("ResolveKey(google): %v", err)
-  }
-  if !ok || m.Key != "gemini" {
+  m, ok := ResolveKey("google")
+  if !ok || m.Key != "google" {
     t.Fatalf("ResolveKey(google) = %q, ok=%v", m.Key, ok)
   }
 
-  // Not found
-  _, ok, err = ResolveKey("nonexistent")
-  if err != nil {
-    t.Fatalf("ResolveKey(nonexistent): %v", err)
+  // By alias (gemini → google)
+  m, ok = ResolveKey("gemini")
+  if !ok || m.Key != "google" {
+    t.Fatalf("ResolveKey(gemini) = %q, ok=%v", m.Key, ok)
   }
+
+  // Not found
+  _, ok = ResolveKey("nonexistent")
   if ok {
     t.Error("ResolveKey(nonexistent) should not be found")
+  }
+}
+
+func TestAllModels(t *testing.T) {
+  items := AllModels("openrouter")
+  if len(items) == 0 {
+    t.Fatal("AllModels(openrouter) returned empty")
+  }
+  for i := 1; i < len(items); i++ {
+    if items[i-1].ID > items[i].ID {
+      t.Fatalf("AllModels(openrouter) not sorted at %d: %q > %q", i, items[i-1].ID, items[i].ID)
+    }
+  }
+  foundDefault := false
+  for _, m := range items {
+    if m.ID == "openrouter/free" {
+      foundDefault = true
+      if m.ContextWindow == 0 {
+        t.Errorf("openrouter/free ContextWindow = 0")
+      }
+    }
+  }
+  if !foundDefault {
+    t.Error("AllModels(openrouter) missing openrouter/free")
+  }
+}
+
+func TestCatalogModelFilters(t *testing.T) {
+  openrouter, ok := Lookup("openrouter")
+  if !ok {
+    t.Fatal("Lookup(openrouter) not found")
+  }
+  free := FilterModelsFree(openrouter, AllModels("openrouter"))
+  if len(free) == 0 {
+    t.Fatal("FilterModelsFree(openrouter) returned empty")
+  }
+  for _, m := range free {
+    if !IsFreeModel(openrouter, m.ID) {
+      t.Fatalf("free model %q is not free under provider policy", m.ID)
+    }
+  }
+
+  qwen := FilterModelsByFamily("qwen", free)
+  if len(qwen) == 0 {
+    t.Fatal("FilterModelsByFamily(qwen) returned empty")
+  }
+  for _, m := range qwen {
+    if !strings.HasPrefix(m.ID, "qwen/") {
+      t.Fatalf("family filter returned %q", m.ID)
+    }
+  }
+
+  matched := FilterModelsByMatch("coder", qwen)
+  if len(matched) == 0 {
+    t.Fatal("FilterModelsByMatch(coder) returned empty")
+  }
+  for _, m := range matched {
+    if !strings.Contains(m.ID, "coder") {
+      t.Fatalf("match filter returned %q", m.ID)
+    }
   }
 }

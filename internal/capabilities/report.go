@@ -4,6 +4,7 @@ import (
   "fmt"
   "io"
   "strings"
+  "sync"
   "text/tabwriter"
 )
 
@@ -15,6 +16,39 @@ const (
   StatePlanned   ExecutionState = "planned"
   StateBroken    ExecutionState = "broken"
 )
+
+// ExecutionStateCache holds pre-computed execution states keyed by entry name.
+type ExecutionStateCache struct {
+  mu    sync.RWMutex
+  cache map[string]ExecutionState
+}
+
+// Get returns the cached state for an entry, or computes it if not cached.
+func (c *ExecutionStateCache) Get(e Entry, status map[string]HarnessStatus) ExecutionState {
+  c.mu.RLock()
+  if state, ok := c.cache[e.Name]; ok {
+    c.mu.RUnlock()
+    return state
+  }
+  c.mu.RUnlock()
+
+  state := executionState(e, status)
+
+  c.mu.Lock()
+  c.cache[e.Name] = state
+  c.mu.Unlock()
+
+  return state
+}
+
+// ComputeAll pre-computes and caches states for all catalog entries.
+func (c *ExecutionStateCache) ComputeAll(status map[string]HarnessStatus) {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  for _, e := range Catalog {
+    c.cache[e.Name] = executionState(e, status)
+  }
+}
 
 // ExecutionStateOf returns the execution state for a single catalog entry
 // given a probed harness map. Exported wrapper around the internal
@@ -84,8 +118,13 @@ func PrintReport(w io.Writer, status map[string]HarnessStatus) {
   fmt.Fprintln(w, "[capabilities]")
   ctw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
   fmt.Fprintln(ctw, "CAPABILITY\tTIER\tSTATE\tAVAIL\tPREFERRED\tHARNESSES")
+
+  // Pre-compute all execution states once for the full report.
+  cache := &ExecutionStateCache{cache: make(map[string]ExecutionState, len(Catalog))}
+  cache.ComputeAll(status)
+
   for _, e := range Catalog {
-    state := executionState(e, status)
+    state := cache.Get(e, status)
     avail, _, preferred := ResolveEntry(e, status)
     if preferred == "" {
       preferred = "-"

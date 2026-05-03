@@ -350,3 +350,86 @@ Not done: dedup. Every successful run appends a new comment. The body
 carries the rincon marker so a future stair (split out as 6c) can add
 `ListComments` / `UpdateComment` to adapters and update in place. PR
 output remains as Stair 6b on the main spine.
+
+## Sideways S6: pi pivot — embedded model catalog
+
+Shipped 2026-04-29. Added `bin/snorkel` as a separate dev-tool entry point
+(kept out of `bin/rincon` because catalog generation is a dev-time concern,
+not a runtime operation). `snorkel catalog` shells out to `pi --list-models`,
+parses the tabular output in Go, and writes
+`internal/provider/catalog_generated.go` — a flat slice of 545 models with
+context windows, max output, reasoning, image support, and free-tier flags.
+
+Changes:
+
+- `cmd/snorkel/main.go`: new dev-tool binary with `catalog` subcommand
+- `internal/provider/catalog.go`: `CatalogModel` type, `LookupModel`,
+  `ModelContextWindow`, `ModelCapabilities` helpers
+- `internal/provider/catalog_generated.go`: generated, checked in (545 models)
+- `internal/calibration/store.go`: `ContextWindow` field on `Prediction`
+- `cmd/rincon/main.go`: `buildTickPrediction` uses `LookupModel` for context
+  window lookup alongside existing runtime cache pricing scan
+- `pi.just`: simplified `generate-catalog` recipe to `go run ./cmd/snorkel catalog`
+- `build.just`: all profiles build both `bin/rincon` and `bin/snorkel`
+
+Pipeline: `snorkel catalog` → `pi --list-models` → parse → write Go source.
+No JSON intermediate, no shell scripts, no `sweep-out` files.
+
+See `docs/planning/PI_PIVOT.md` for full design and remaining work (pricing
+fields, harness adapters, runtime retirement).
+
+## Sideways S7: catalog-backed `rincon models`
+
+Shipped. `rincon models` now lists the embedded generated model catalog
+offline instead of requiring a populated `~/.cache/rincon/models/` runtime
+cache. Provider filtering resolves catalog aliases, so `filter=gemini` maps to
+the canonical `google` provider. Existing filters (`free=1`, `family=`,
+`match=`, `omit=`) operate on generated `provider.Model` metadata.
+
+`rincon models refresh` remains as the optional live `/models` fetch/cache path
+for checking provider freshness.
+
+## Sideways S8/S10: route-aware prediction and catalog keys
+
+Shipped. `buildTickPrediction()` now resolves the selected harness route with
+`harness.ResolveRoute()` before looking up model metadata. This lets defaulted
+routes and qualified model strings populate prediction context window and cost
+estimates from the embedded catalog, instead of only working when
+`cfg.Provider` and `cfg.Model` were explicit native catalog keys.
+
+Provider key presence reporting now derives its env-var list from
+`provider.All()` / `Provider.KeyEnv`, keeping `rincon status` and
+`rincon capabilities` aligned with `providers.overlay`.
+
+## Sideways S7: catalog-first model reachability
+
+Shipped. `reachability level=model` now checks the embedded generated model
+catalog for the requested provider/native model pair before considering any
+live provider validation. The model stage can therefore answer
+`model_accepted` or `model_unknown` offline for all cataloged providers rather
+than only live-probing OpenRouter and Groq.
+
+## Sideways S8: provider action aliases and details
+
+Shipped. `rincon providers filter=KEY` now resolves provider aliases, so
+`filter=gemini` returns canonical `google` provider detail. Single-provider
+detail output now includes route-relevant generated catalog fields such as
+alias, key env, prefix, harnesses, per-harness aliases, LLM plugin hints,
+models path, auth style, and free-tier classification.
+
+## Sideways S9: outcome route/model reporting
+
+Shipped. `RunDo` and legacy `RunTask` now populate the top-level outcome
+`model` field from the resolved route model instead of raw `cfg.Model`. This
+keeps defaulted provider-catalog models visible in outcome JSON while
+`Outcome.Route` remains the structured source of truth for requested and
+eventually resolved provider/model fields.
+
+## Sideways S10: reachability from real harness defaults
+
+Shipped. Reachability now derives provider rows from the real built-in harness
+catalog instead of a diagnostics-local subset, normalizes provider aliases such
+as `gemini` to canonical catalog keys, expands flexible harnesses from catalog
+support, and uses the shared route resolver for provider/model selection. The
+adapter package now probes tool paths directly through the lower-level binary
+probe so diagnostics can depend on harness routing without an import cycle.

@@ -120,6 +120,23 @@ opencode run --agent build "Fix the failing tests"
 
 ## Model and Provider Selection
 
+Provider slug mapping for opencode (canonical pi name → opencode display name):
+
+| Canonical (pi) | OpenCode display | Env var |
+|---|---|---|
+| `anthropic` | `Anthropic` | `ANTHROPIC_API_KEY` |
+| `google` | `Google` | `GEMINI_API_KEY` |
+| `groq` | `Groq` | `GROQ_API_KEY` |
+| `openrouter` | `OpenRouter` | `OPENROUTER_API_KEY` |
+| `mistral` | `Mistral` | `MISTRAL_API_KEY` |
+| `deepseek` | `DeepSeek` | `DEEPSEEK_API_KEY` |
+| `xai` | `xAI` | `XAI_API_KEY` |
+| `vercel-ai-gateway` | `Vercel AI Gateway` | `AI_GATEWAY_API_KEY` |
+
+OpenCode uses `--model` in `provider/model` form where the provider prefix
+matches the canonical pi name. No slug aliases are needed for opencode — the
+model prefix aligns with Rincon's canonical naming.
+
 ```sh
 # Specify provider/model
 opencode run --model anthropic/claude-sonnet-4-20250514 "Hello"

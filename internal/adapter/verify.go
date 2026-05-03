@@ -5,7 +5,6 @@ import (
   "strings"
 
   "github.com/rickhull/rincon/internal/auth"
-  "github.com/rickhull/rincon/internal/diagnostics"
 )
 
 func (a *GHAdapter) StatusBase() StatusBaseReport {
@@ -22,7 +21,7 @@ func (a *GHAdapter) VerifyAuth() AuthReport {
     host = "github.com"
   }
 
-  ghPath := diagnostics.CmdPath("gh")
+  ghPath := cmdPath("gh")
   if ghPath == "" {
     return AuthReport{Host: host, OK: false, Status: 127, Error: "gh not found"}
   }
@@ -85,7 +84,7 @@ func (a *GHAdapter) VerifyRepo() RepoReport {
     return RepoReport{RepoPresent: false, OK: false, Error: "repo not provided"}
   }
 
-  if diagnostics.CmdPath("gh") == "" {
+  if cmdPath("gh") == "" {
     return RepoReport{RepoPresent: true, RepoSelector: a.RepoSelector(), OK: false, Status: 127, Error: "gh not found"}
   }
 
@@ -114,7 +113,7 @@ func (a *GHAdapter) VerifyLabel() LabelReport {
     return LabelReport{RepoPresent: true, Configured: false, OK: false, Error: "label not configured"}
   }
 
-  if diagnostics.CmdPath("gh") == "" {
+  if cmdPath("gh") == "" {
     return LabelReport{RepoPresent: true, Configured: true, OK: false, Status: 127, Error: "gh not found"}
   }
 

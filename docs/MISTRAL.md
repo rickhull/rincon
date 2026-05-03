@@ -89,4 +89,4 @@ executable.
 - `docs/FREE_TIER.md` — provider cost/free-tier strategy.
 - `docs/AIDER.md` — Aider variant behavior and field notes.
 - `docs/LLM_SETUP.md` — `llm-mistral` plugin setup.
-- `internal/provider/providers.config` — provider catalog metadata.
+- `internal/provider/providers.overlay` — Rincon-specific provider metadata.

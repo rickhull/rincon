@@ -216,6 +216,12 @@ pi --print --no-session --thinking high "Debug this complex issue"
 
 ## Model And Provider Routing
 
+Pi's provider names are Rincon's canonical provider names. The embedded model
+catalog harvested by `snorkel inhale` uses pi's names directly (e.g. `google`,
+not `gemini`). Where other harnesses use different names, Rincon applies
+per-harness slug aliases. The full cross-reference is in
+`docs/HARNESS_TUNING.md` §"Provider slug cross-reference".
+
 Pi supports two equivalent CLI shapes:
 
 ```sh
@@ -333,6 +339,62 @@ for line in proc.stdout:
   preventing hard context-window failures.
 - **Built-in retry.** Exponential backoff on transient errors (503, rate
   limits), configurable via settings.
+
+## System Prompt Size And Context Pressure
+
+Pi's bare default prompt is ~1KB (see "Default system prompt" above). The
+actual prompt sent to the provider is larger because pi injects tool
+definitions, date/cwd metadata, and provider-specific framing around the
+user message.
+
+### Observed token counts
+
+A trivial prompt (`"Say hello"`) through pi with maximum suppression flags:
+
+```sh
+pi --mode json --no-session --no-skills --no-extensions --no-context-files --no-tools \
+  --provider groq --model llama-3.3-70b-versatile "Say hello"
+```
+
+was rejected by groq free tier with:
+
+> 413 Request too large for model `llama-3.3-70b-versatile` in organization
+> `org_...` service tier `on_demand` on tokens per minute (TPM): Limit 12000,
+> **Requested 32380**
+
+That is ~32K tokens for a two-word prompt with every suppression flag active.
+The same invocation against mistral-small-latest succeeds with reported usage
+of ~378 input tokens — suggesting mistral's larger context window absorbs the
+prompt without hitting a per-request token limit that groq enforces.
+
+### Possible causes
+
+- Pi's tool definitions (even `--no-tools` may inject a base tool schema or
+  reply-format instructions) are larger than documented.
+- Provider-specific API framing (OpenAI-style chat template, message envelope)
+  adds overhead that varies by provider.
+- Groq free tier enforces a strict per-request TPM cap (12K on free,
+  measured in tokens-per-minute not context-window size) that is lower than
+  the model's actual context window (128K for llama-3.3-70b-versatile). The
+  413 error is a rate-limiting error, not a context-window error — but the
+  effect is the same: the request is rejected.
+
+### Mitigations to investigate
+
+- `--system-prompt "You are a helpful coding assistant."` — replaces the
+  default entirely, potentially reducing the ~32K overhead. Need to measure
+  whether this actually changes the token count or whether the overhead is
+  elsewhere.
+- RPC mode `get_session_stats` or `get_state` — could reveal the actual
+  prompt token count before sending, allowing Rincon to reject or slim the
+  route before hitting the provider.
+- Compare token counts across providers for the same prompt+flags to
+  determine whether the 32K is pi's system prompt or provider-side framing.
+- Check whether `--thinking off` reduces the system prompt (thinking mode
+  may inject additional instructions).
+
+This may be groq-specific (free-tier TPM caps) or it may reflect a general
+problem with pi's system prompt size on small-context or rate-limited routes.
 
 ## Rincon Integration Notes
 

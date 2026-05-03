@@ -47,7 +47,7 @@ func TestPrintDiagnostics(t *testing.T) {
   PrintDiagnostics(&buf, cfg)
   output := buf.String()
 
-  for _, section := range []string{"[paths]", "[tools]", "[systemd-user]", "[adapter]"} {
+  for _, section := range []string{"[project]", "[paths]", "[tools]", "[systemd-user]", "[adapter]"} {
     if !strings.Contains(output, section) {
       t.Errorf("expected %s in diagnostics output", section)
     }

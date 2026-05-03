@@ -70,7 +70,7 @@ func TestParseArgsAllKeys(t *testing.T) {
     "marker=m1", "add=a1", "remove=r1",
     "task=mytask", "model=gpt4", "mode=run",
     "timeout=300", "level=auth", "work_item_id=W1", "repo_path=/tmp/r",
-    "outcome_dir=/tmp/out",
+    "outcome_dir=/tmp/out", "selector=oldest-labeled",
   }
   action, cfg, err := ParseArgs(args)
   if err != nil {
@@ -104,6 +104,7 @@ func TestParseArgsAllKeys(t *testing.T) {
     {cfg.WorkItemID, "W1"},
     {cfg.RepoPath, "/tmp/r"},
     {cfg.OutcomeDir, "/tmp/out"},
+    {cfg.QueueSelector, "oldest-labeled"},
   }
   for _, c := range checks {
     if c.got != c.want {
@@ -247,6 +248,7 @@ func TestUsageContainsActions(t *testing.T) {
     "run",
     "run check",
     "do",
+    "tick",
   }
   for _, a := range actions {
     if !strings.Contains(u, a) {

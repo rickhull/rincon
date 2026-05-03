@@ -58,3 +58,15 @@ propose_fix:
 daily_digest:
   pi --no-session --print \
     "Summarize commits since {{since}} on this repo. Output a markdown digest grouped by area."
+
+# --- Model catalog ---
+# Fetch model metadata and generate the embedded catalog.
+# Usage: just pi::inhale, just pi::exhale
+
+# Fetch models.generated.ts, convert to JSON, write internal/provider/models.json.
+inhale:
+  go run ./cmd/snorkel inhale
+
+# Generate internal/provider/catalog_generated.go from models.json.
+exhale:
+  go run ./cmd/snorkel exhale

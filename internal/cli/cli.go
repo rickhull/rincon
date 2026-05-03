@@ -46,6 +46,7 @@ type Config struct {
   RepoPath          string
   OutcomeDir        string
   ReachabilityLevel string
+  QueueSelector     string
 
   // Capability execution (`rincon do`)
   Capability string
@@ -54,8 +55,15 @@ type Config struct {
   DiffBase   string
   DiffHead   string
 
+  // Capability queries (`rincon capabilities`)
+  CapabilityPattern string
+
   // Operator surface
-  Verbose bool
+  Verbose     bool
+  ProjectRoot string
+  ConfigPath  string
+  ConfigFound bool
+  GitRoot     string
 }
 
 func DefaultConfig() Config {
@@ -93,6 +101,7 @@ actions:
 
   forge queries and management:
     forge                           list known forges
+    init                            initialize repo-local Rincon config
     enable_forge                    enable a forge
     disable_forge                   disable a forge
 
@@ -128,9 +137,11 @@ actions:
     run                             run a bounded agent task
     run check                       probe the agent backend
     do                              run a capability (e.g. do name=review_file file=...)
+    capabilities                    query capabilities (e.g. capabilities cap=triage_issue)
+    tick                            select and run the next configured work item
     providers                       list known providers
-    models                          list cached provider model lists (filter=KEY; free=true; family=NAME; match=SUBSTR; omit=default|none)
-    models refresh                  fetch /models for all providers (filter=KEY for one); cache at ~/.cache/rincon/models/
+    models                          list embedded provider model catalog (filter=KEY; free=true; family=NAME; match=SUBSTR; omit=default|none)
+    models refresh                  fetch live /models for all providers (filter=KEY for one); cache at ~/.cache/rincon/models/
     enable_gemini                   configure .gemini/settings.json for headless use
 
   key=value parameters (RINCON_* env vars set defaults):
@@ -163,9 +174,11 @@ actions:
     work_item_id=ID     optional work item identifier
     repo_path=PATH      local repo path   (default: current directory)
     outcome_dir=PATH    outcome output directory (default: .rincon/outcomes)
+    selector=NAME       queue selector for tick (default: oldest-labeled)
     value=TEXT          token or secret value
     harness=NAME        harness to use (claude, codex, gemini, llm, opencode, pi)
     name=CAPABILITY     capability for "rincon do"
+    cap=PATTERN         capability pattern for query (e.g. cap=triage_issue, cap=*_pr)
     file=PATH           input file for capabilities with input=file
     files=PATH,PATH     input files for capabilities with input=files
     diff_base=REF       base ref for diff input (default: main)
@@ -383,10 +396,14 @@ func setConfigField(cfg *Config, key, val string) error {
     }
   case "level":
     cfg.ReachabilityLevel = val
+  case "selector":
+    cfg.QueueSelector = val
   case "harness":
     cfg.Harness = val
   case "name":
     cfg.Capability = val
+  case "cap":
+    cfg.CapabilityPattern = val
   case "file":
     cfg.File = val
   case "files":

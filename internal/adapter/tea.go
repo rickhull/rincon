@@ -265,6 +265,49 @@ func (a *TeaAdapter) Comment() (string, error) {
   return "", nil
 }
 
+func (a *TeaAdapter) ListComments(artifactID string) ([]Comment, error) {
+  if err := a.requireRepo(); err != nil {
+    return nil, err
+  }
+  path, err := a.repoPath("/issues/" + url.PathEscape(artifactID) + "/comments")
+  if err != nil {
+    return nil, err
+  }
+  var items []map[string]any
+  _, err = a.api("GET", path, nil, nil, &items)
+  if err != nil {
+    return nil, err
+  }
+  comments := make([]Comment, 0, len(items))
+  for _, item := range items {
+    id, _ := stringField(item, "id")
+    body, _ := stringField(item, "body")
+    if id != "" {
+      comments = append(comments, Comment{ID: id, Body: body})
+    }
+  }
+  return comments, nil
+}
+
+func (a *TeaAdapter) UpdateComment(commentID, body string) (string, error) {
+  if err := a.requireRepo(); err != nil {
+    return "", err
+  }
+  path, err := a.repoPath("/issues/comments/" + url.PathEscape(commentID))
+  if err != nil {
+    return "", err
+  }
+  var result map[string]any
+  _, err = a.api("PATCH", path, nil, map[string]any{"body": body}, &result)
+  if err != nil {
+    return "", err
+  }
+  if u, ok := firstPresent(result, "url", "html_url").(string); ok {
+    return u, nil
+  }
+  return "", nil
+}
+
 func (a *TeaAdapter) Update() error {
   if err := a.requireRepo(); err != nil {
     return err

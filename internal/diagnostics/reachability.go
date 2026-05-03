@@ -5,11 +5,12 @@ import (
   "encoding/json"
   "fmt"
   "io"
+  "maps"
   "net/http"
   "os"
   "os/exec"
   "path/filepath"
-  "sort"
+  "slices"
   "strings"
 
   "github.com/rickhull/rincon/internal/cli"
@@ -17,6 +18,8 @@ import (
   "github.com/rickhull/rincon/internal/forge"
   "github.com/rickhull/rincon/internal/probe"
   "github.com/rickhull/rincon/internal/provider"
+  "github.com/rickhull/rincon/internal/readiness"
+  "github.com/rickhull/rincon/internal/route"
   "github.com/rickhull/rincon/internal/secrets"
 )
 
@@ -218,6 +221,47 @@ func PrintReachability(w io.Writer, report ReachabilitySuiteReport) {
   }
 }
 
+// ReachabilityRouteFacts converts the reachability report into the shared
+// readiness route shape. The existing reachability report remains the
+// user-facing wire/output model; this adapter is for schedulers and other
+// readiness consumers.
+func ReachabilityRouteFacts(report ReachabilitySuiteReport) []readiness.RouteStatus {
+  routes := make([]readiness.RouteStatus, 0, len(report.Resources))
+  for _, item := range report.Resources {
+    routes = append(routes, readiness.RouteStatus{
+      Kind:           string(item.Kind),
+      Name:           item.Name,
+      Source:         string(item.Source),
+      Forge:          item.Forge,
+      Harness:        item.Harness,
+      Provider:       item.Provider,
+      Model:          item.Model,
+      QualifiedModel: item.QualifiedModel,
+      APIBase:        item.APIBase,
+      TargetHost:     item.TargetHost,
+      Level:          readiness.Level(report.RequestedLevel),
+      Network: readiness.NetworkFact{
+        DNSReachable:  item.Network.DNSReachable,
+        TCPReachable:  item.Network.TCPReachable,
+        HTTPReachable: item.Network.HTTPReachable,
+        StatusCode:    item.Network.StatusCode,
+        Error:         item.Network.Error,
+      },
+      Auth:       reachabilityStageFact(item.Auth),
+      Key:        reachabilityStageFact(item.KeyCheck),
+      ModelCheck: reachabilityStageFact(item.ModelCheck),
+    })
+  }
+  return routes
+}
+
+func reachabilityStageFact(stage ReachabilityStage) readiness.StageFact {
+  return readiness.StageFact{
+    Status: string(stage.Status),
+    Detail: stage.Detail,
+  }
+}
+
 func blankDash(s string) string {
   if s == "" {
     return "-"
@@ -265,8 +309,8 @@ func keyStage(spec reachabilitySpec) ReachabilityStage {
   if spec.Provider == "" {
     return ReachabilityStage{Status: ReachabilityStatusNotApplicable, Detail: "no provider for this resource"}
   }
-  p, ok, err := provider.Lookup(spec.Provider)
-  if err != nil || !ok {
+  p, ok := provider.Lookup(spec.Provider)
+  if !ok {
     return ReachabilityStage{Status: ReachabilityStatusUnknown, Detail: "provider not in catalog"}
   }
   if p.KeyEnv == "" {
@@ -298,8 +342,8 @@ func authStage(spec reachabilitySpec) ReachabilityStage {
   if spec.Provider == "" {
     return ReachabilityStage{Status: ReachabilityStatusNotApplicable, Detail: "no provider for this resource"}
   }
-  p, ok, err := provider.Lookup(spec.Provider)
-  if err != nil || !ok {
+  p, ok := provider.Lookup(spec.Provider)
+  if !ok {
     return ReachabilityStage{Status: ReachabilityStatusUnknown, Detail: "provider " + spec.Provider + " not in catalog"}
   }
   if p.KeyEnv == "" {
@@ -326,7 +370,7 @@ func authStage(spec reachabilitySpec) ReachabilityStage {
       if err != nil {
         return ReachabilityStage{Status: ReachabilityStatusToolMissing, Detail: "llm plugin probe failed: " + err.Error()}
       }
-      if !containsString(plugins, plugin) {
+      if !slices.Contains(plugins, plugin) {
         return ReachabilityStage{Status: ReachabilityStatusPluginMissing, Detail: plugin + " not installed for llm"}
       }
       detail := keySourceDetail(p.KeyEnv, stdOK, llmVar, llmOK) + "; " + plugin + " installed"
@@ -388,13 +432,18 @@ func modelStage(spec reachabilitySpec) ReachabilityStage {
 }
 
 func providerModelStage(spec reachabilitySpec) ReachabilityStage {
-  switch spec.Provider {
-  case "openrouter":
-    return probeOpenRouterModel(spec)
-  case "groq":
-    return probeGroqModel(spec)
+  native := provider.NativeModelID(spec.Provider, spec.Model)
+  if native == "" {
+    return ReachabilityStage{Status: ReachabilityStatusDeferred, Detail: "no native model id to check"}
   }
-  return ReachabilityStage{Status: ReachabilityStatusDeferred, Detail: "model acceptance probe not yet available for " + spec.Provider}
+  if m, ok := provider.LookupModel(spec.Provider, native); ok {
+    detail := fmt.Sprintf("%s/%s known in embedded catalog", spec.Provider, m.ID)
+    if m.ContextWindow > 0 {
+      detail += fmt.Sprintf(" ctx=%d", m.ContextWindow)
+    }
+    return ReachabilityStage{Status: ReachabilityStatusModelAccepted, Detail: detail}
+  }
+  return ReachabilityStage{Status: ReachabilityStatusModelUnknown, Detail: spec.Provider + "/" + native + " not found in embedded catalog"}
 }
 
 func harnessModelStage(spec reachabilitySpec) ReachabilityStage {
@@ -510,8 +559,8 @@ var probeModelDo = func(req *http.Request) (*http.Response, error) {
 }
 
 func probeGroqModel(spec reachabilitySpec) ReachabilityStage {
-  p, ok, err := provider.Lookup("groq")
-  if err != nil || !ok {
+  p, ok := provider.Lookup("groq")
+  if !ok {
     return ReachabilityStage{Status: ReachabilityStatusError, Detail: "groq not in catalog"}
   }
   keyValue := secrets.ReadForProbe(p.KeyEnv)
@@ -606,42 +655,20 @@ func harnessReachabilitySpecs(cfg *cli.Config) []reachabilitySpec {
   }
   rc, err := config.Read(filepath.Join(repoPath, config.Filename))
   if err != nil {
-    return defaultHarnessReachabilitySpecs(cfg)
+    return harnessSpecsFromConfigs(defaultHarnessConfigs(), cfg, ReachabilitySourceStatic)
   }
-  merged := map[string]*config.HarnessConfig{}
-  for name, hc := range defaultHarnessConfigs() {
-    merged[name] = hc
-  }
+  merged := defaultHarnessConfigs()
   for name, hc := range rc.Harness {
-    merged[name] = hc
+    merged[name] = normalizeReachabilityHarness(name, hc)
   }
-  names := make([]string, 0, len(merged))
-  for name := range merged {
-    names = append(names, name)
-  }
-  sort.Strings(names)
-
-  out := make([]reachabilitySpec, 0, len(names))
-  for _, name := range names {
-    out = append(out, harnessSpecs(name, merged[name], cfg)...)
-  }
-  return out
+  return harnessSpecsFromConfigs(merged, cfg, ReachabilitySourceCatalog)
 }
 
-func defaultHarnessReachabilitySpecs(cfg *cli.Config) []reachabilitySpec {
-  merged := map[string]*config.HarnessConfig{}
-  for name, hc := range defaultHarnessConfigs() {
-    merged[name] = hc
-  }
-  names := make([]string, 0, len(merged))
-  for name := range merged {
-    names = append(names, name)
-  }
-  sort.Strings(names)
-  out := make([]reachabilitySpec, 0, len(names))
-  for _, name := range names {
-    for _, spec := range harnessSpecs(name, merged[name], cfg) {
-      spec.Source = ReachabilitySourceStatic
+func harnessSpecsFromConfigs(configs map[string]*config.HarnessConfig, cfg *cli.Config, source ReachabilitySource) []reachabilitySpec {
+  out := make([]reachabilitySpec, 0, len(configs))
+  for _, name := range slices.Sorted(maps.Keys(configs)) {
+    for _, spec := range harnessSpecs(name, configs[name], cfg) {
+      spec.Source = source
       out = append(out, spec)
     }
   }
@@ -649,16 +676,15 @@ func defaultHarnessReachabilitySpecs(cfg *cli.Config) []reachabilitySpec {
 }
 
 func defaultHarnessConfigs() map[string]*config.HarnessConfig {
-  return map[string]*config.HarnessConfig{
-    "claude":   {Provider: "anthropic"},
-    "codex":    {Provider: "openai"},
-    "dirac":    {Provider: "openrouter", Providers: provider.SupportedBy("dirac")},
-    "gemini":   {Provider: "gemini"},
-    "llm":      {Provider: "openrouter", Providers: provider.SupportedBy("llm")},
-    "aider":    {Provider: "openrouter", Providers: provider.SupportedBy("aider")},
-    "opencode": {Provider: "openrouter"},
-    "pi":       {Provider: "openrouter"},
+  defaults, err := route.LoadDefaultHarnesses()
+  if err != nil {
+    return map[string]*config.HarnessConfig{}
   }
+  out := make(map[string]*config.HarnessConfig, len(defaults))
+  for name, hc := range defaults {
+    out[name] = normalizeReachabilityHarness(name, hc)
+  }
+  return out
 }
 
 // harnessSpecs returns one reachabilitySpec per provider the named harness
@@ -670,13 +696,6 @@ func harnessSpecs(name string, hc *config.HarnessConfig, cfg *cli.Config) []reac
     providers = hc.Providers
   } else if hc != nil && hc.Provider != "" {
     providers = []string{hc.Provider}
-  } else if defaults := defaultHarnessConfigs(); defaults[name] != nil {
-    d := defaults[name]
-    if len(d.Providers) > 0 {
-      providers = d.Providers
-    } else if d.Provider != "" {
-      providers = []string{d.Provider}
-    }
   }
   model := ""
   if hc != nil {
@@ -684,7 +703,14 @@ func harnessSpecs(name string, hc *config.HarnessConfig, cfg *cli.Config) []reac
   }
   var out []reachabilitySpec
   for _, providerKey := range providers {
-    if spec, ok := harnessSpec(name, &config.HarnessConfig{Provider: providerKey, Model: model}, cfg); ok {
+    row := route.CloneHarnessConfig(hc)
+    if row == nil {
+      row = &config.HarnessConfig{}
+    }
+    row.Provider = providerKey
+    row.Providers = nil
+    row.Model = model
+    if spec, ok := harnessSpec(name, row, cfg); ok {
       out = append(out, spec)
     }
   }
@@ -695,36 +721,63 @@ func harnessSpec(name string, hc *config.HarnessConfig, cfg *cli.Config) (reacha
   providerKey := ""
   if hc != nil && hc.Provider != "" {
     providerKey = hc.Provider
-  } else if defaults := defaultHarnessConfigs(); defaults[name] != nil {
-    providerKey = defaults[name].Provider
   }
   if providerKey == "" {
     return reachabilitySpec{}, false
   }
 
-  p, ok, err := provider.Lookup(providerKey)
-  if err != nil || !ok {
+  p, ok := provider.ResolveKey(providerKey)
+  if !ok {
     return reachabilitySpec{}, false
   }
+  providerKey = p.Key
 
-  model := ""
-  if hc != nil && hc.Model != "" {
-    model = hc.Model
-  } else if cfg.Model != "" {
-    model = cfg.Model
-  } else if p.DefaultModel != "" {
-    model = p.DefaultModel
+  rt := route.ResolveRoute(hc, cfg)
+  if rt.RequestedProvider == "" {
+    rt.RequestedProvider = providerKey
+  } else if routeProvider, ok := provider.ResolveKey(rt.RequestedProvider); ok {
+    rt.RequestedProvider = routeProvider.Key
+    p = routeProvider
   }
+
   return reachabilitySpec{
     Kind:           ReachabilityResourceProvider,
-    Name:           providerKey,
+    Name:           rt.RequestedProvider,
     Source:         ReachabilitySourceCatalog,
     Harness:        name,
-    Provider:       providerKey,
-    Model:          model,
-    QualifiedModel: provider.QualifyModel(providerKey, model),
+    Provider:       rt.RequestedProvider,
+    Model:          rt.RequestedModel,
+    QualifiedModel: rt.QualifiedModel(),
     APIBase:        p.APIBase,
   }, true
+}
+
+func normalizeReachabilityHarness(name string, hc *config.HarnessConfig) *config.HarnessConfig {
+  clone := route.CloneHarnessConfig(hc)
+  if clone == nil {
+    return nil
+  }
+  if p, ok := provider.ResolveKey(clone.Provider); ok {
+    clone.Provider = p.Key
+  }
+  for i, providerKey := range clone.Providers {
+    if p, ok := provider.ResolveKey(providerKey); ok {
+      clone.Providers[i] = p.Key
+    }
+  }
+  if len(clone.Providers) == 0 {
+    if supported := provider.SupportedBy(reachabilityHarnessCatalogKey(name, clone)); len(supported) > 0 {
+      clone.Providers = supported
+    }
+  }
+  return clone
+}
+
+func reachabilityHarnessCatalogKey(name string, hc *config.HarnessConfig) string {
+  if hc != nil && hc.Command != "" {
+    return hc.Command
+  }
+  return name
 }
 
 func dedupeReachabilitySpecs(specs []reachabilitySpec) []reachabilitySpec {
@@ -739,15 +792,6 @@ func dedupeReachabilitySpecs(specs []reachabilitySpec) []reachabilitySpec {
     out = append(out, spec)
   }
   return out
-}
-
-func containsString(items []string, target string) bool {
-  for _, item := range items {
-    if item == target {
-      return true
-    }
-  }
-  return false
 }
 
 func applyRepoForgeDefaults(cfg *cli.Config) {

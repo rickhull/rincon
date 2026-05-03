@@ -1,3 +1,6 @@
+//go:build integration
+// +build integration
+
 package diagnostics
 
 import (
@@ -11,6 +14,7 @@ import (
 
   "github.com/rickhull/rincon/internal/cli"
   "github.com/rickhull/rincon/internal/probe"
+  "github.com/rickhull/rincon/internal/readiness"
 )
 
 type fakeConn struct{}
@@ -48,6 +52,68 @@ func fakeNetwork(t *testing.T) {
       Request:    req,
     }, nil
   }
+}
+
+// sampleSpecs returns ~25 evenly-spaced specs from the full cartesian product,
+// deterministically (same input always produces same output). This keeps
+// integration test time bounded while still sampling harness/provider space.
+func sampleSpecs(specs []reachabilitySpec, targetCount int) []reachabilitySpec {
+  if len(specs) <= targetCount {
+    return specs
+  }
+  stride := len(specs) / targetCount
+  if stride < 1 {
+    stride = 1
+  }
+  var sampled []reachabilitySpec
+  for i := 0; i < len(specs); i += stride {
+    sampled = append(sampled, specs[i])
+  }
+  return sampled
+}
+
+// reachabilityIntegration runs Reachability but samples specs to ~25 deterministically.
+func reachabilityIntegration(cfg *cli.Config) (ReachabilitySuiteReport, error) {
+  level, err := ParseReachabilityLevel(cfg.ReachabilityLevel)
+  if err != nil {
+    return ReachabilitySuiteReport{}, err
+  }
+
+  specs := reachabilitySpecs(cfg)
+  specs = sampleSpecs(specs, 25)
+
+  out := ReachabilitySuiteReport{
+    RequestedLevel: level,
+    Resources:      make([]ReachabilityResourceReport, 0, len(specs)),
+  }
+  for _, spec := range specs {
+    np := probe.NetworkProbe{URL: spec.APIBase}
+    nr := np.Run(context.Background())
+    item := ReachabilityResourceReport{
+      Kind:           spec.Kind,
+      Name:           spec.Name,
+      Source:         spec.Source,
+      Forge:          spec.Forge,
+      Harness:        spec.Harness,
+      Provider:       spec.Provider,
+      Model:          spec.Model,
+      QualifiedModel: spec.QualifiedModel,
+      APIBase:        spec.APIBase,
+      TargetHost:     nr.Hostname,
+      Network: ReachabilityProbe{
+        DNSReachable:  nr.DNSReachable,
+        TCPReachable:  nr.TCPReachable,
+        HTTPReachable: nr.HTTPReachable,
+        StatusCode:    nr.StatusCode,
+        Error:         nr.Detail,
+      },
+      Auth:       reachabilityStage(level, ReachabilityStageAuth, spec),
+      KeyCheck:   reachabilityStage(level, ReachabilityStageKey, spec),
+      ModelCheck: reachabilityStage(level, ReachabilityStageModel, spec),
+    }
+    out.Resources = append(out.Resources, item)
+  }
+  return out, nil
 }
 
 func TestAPIBaseForConfigGitHub(t *testing.T) {
@@ -139,6 +205,45 @@ func TestReachabilityIncludesForgeAndHarnessProviders(t *testing.T) {
   }
   if !sawForge || !sawProvider {
     t.Fatalf("missing forge/provider resources: %+v", report.Resources)
+  }
+}
+
+func TestReachabilityRouteFacts(t *testing.T) {
+  fakeNetwork(t)
+
+  cfg := cli.DefaultConfig()
+  cfg.Forge = "github"
+  cfg.Host = "github.com"
+  cfg.ReachabilityLevel = "auth"
+  report, err := reachabilityIntegration(&cfg)
+  if err != nil {
+    t.Fatal(err)
+  }
+
+  routes := ReachabilityRouteFacts(report)
+  if len(routes) != len(report.Resources) {
+    t.Fatalf("routes len=%d, want %d", len(routes), len(report.Resources))
+  }
+  if routes[0].Level != readiness.LevelAuth {
+    t.Fatalf("route level=%q, want %q", routes[0].Level, readiness.LevelAuth)
+  }
+  if routes[0].Network.StatusCode != http.StatusOK {
+    t.Fatalf("status code=%d, want %d", routes[0].Network.StatusCode, http.StatusOK)
+  }
+  var sawProvider bool
+  for _, route := range routes {
+    if route.Kind == string(ReachabilityResourceProvider) {
+      sawProvider = true
+      if route.Provider == "" {
+        t.Fatalf("provider route missing Provider: %+v", route)
+      }
+      if route.Auth.Status == "" {
+        t.Fatalf("provider route missing Auth status: %+v", route)
+      }
+    }
+  }
+  if !sawProvider {
+    t.Fatalf("no provider route facts: %+v", routes)
   }
 }
 
@@ -326,27 +431,15 @@ func TestModelStageNoProvider(t *testing.T) {
   }
 }
 
-func TestModelStageDeferredProvider(t *testing.T) {
+func TestModelStageCatalogUnknown(t *testing.T) {
   spec := reachabilitySpec{Provider: "anthropic", Model: "claude-3"}
   stage := modelStage(spec)
-  if stage.Status != ReachabilityStatusDeferred {
-    t.Fatalf("status = %q, want deferred", stage.Status)
+  if stage.Status != ReachabilityStatusModelUnknown {
+    t.Fatalf("status = %q, want model_unknown", stage.Status)
   }
 }
 
-func TestModelStageOpenRouterAccepted(t *testing.T) {
-  old := probeModelDo
-  t.Cleanup(func() { probeModelDo = old })
-  probeModelDo = func(req *http.Request) (*http.Response, error) {
-    body := `{"data":[{"id":"qwen/qwen3-coder:free"}]}`
-    return &http.Response{
-      StatusCode: 200,
-      Body:       io.NopCloser(strings.NewReader(body)),
-      Header:     make(http.Header),
-      Request:    req,
-    }, nil
-  }
-
+func TestModelStageCatalogAccepted(t *testing.T) {
   spec := reachabilitySpec{
     Provider:       "openrouter",
     Model:          "qwen/qwen3-coder:free",
@@ -356,21 +449,12 @@ func TestModelStageOpenRouterAccepted(t *testing.T) {
   if stage.Status != ReachabilityStatusModelAccepted {
     t.Fatalf("status = %q, want model_accepted", stage.Status)
   }
+  if !strings.Contains(stage.Detail, "known in embedded catalog") {
+    t.Fatalf("detail = %q, want embedded catalog mention", stage.Detail)
+  }
 }
 
 func TestModelStageOpenRouterUnknown(t *testing.T) {
-  old := probeModelDo
-  t.Cleanup(func() { probeModelDo = old })
-  probeModelDo = func(req *http.Request) (*http.Response, error) {
-    body := `{"data":[{"id":"other-model"}]}`
-    return &http.Response{
-      StatusCode: 200,
-      Body:       io.NopCloser(strings.NewReader(body)),
-      Header:     make(http.Header),
-      Request:    req,
-    }, nil
-  }
-
   spec := reachabilitySpec{
     Provider:       "openrouter",
     Model:          "nonexistent-model",
@@ -509,7 +593,7 @@ func TestReachabilityAuthLevel(t *testing.T) {
   cfg.ReachabilityLevel = string(ReachabilityLevelAuth)
   cfg.Forge = "github"
   cfg.Host = "github.com"
-  report, err := Reachability(&cfg)
+  report, err := reachabilityIntegration(&cfg)
   if err != nil {
     t.Fatal(err)
   }
@@ -586,9 +670,42 @@ func TestReachabilityIncludesDirac(t *testing.T) {
   if !sawOpenRouter {
     t.Fatalf("dirac providers missing openrouter: %v", providers)
   }
-  for _, want := range []string{"groq", "anthropic", "gemini", "mistral", "deepseek", "xai", "zai"} {
+  for _, want := range []string{"groq", "anthropic", "google", "mistral", "deepseek", "xai", "zai"} {
     if !providers[want] {
       t.Errorf("dirac providers missing %q: %v", want, providers)
     }
+  }
+}
+
+func TestReachabilityUsesRealHarnessDefaults(t *testing.T) {
+  fakeNetwork(t)
+
+  cfg := cli.DefaultConfig()
+  report, err := Reachability(&cfg)
+  if err != nil {
+    t.Fatal(err)
+  }
+
+  var sawAiderAsk, sawPiAsk, sawGoogleGemini bool
+  for _, item := range report.Resources {
+    if item.Harness == "aider-ask" && item.Provider == "openrouter" {
+      sawAiderAsk = true
+    }
+    if item.Harness == "pi-ask" && item.Provider == "openrouter" {
+      sawPiAsk = true
+    }
+    if item.Harness == "gemini" && item.Provider == "google" {
+      sawGoogleGemini = true
+    }
+  }
+
+  if !sawAiderAsk {
+    t.Fatalf("reachability missing aider-ask default harness: %+v", report.Resources)
+  }
+  if !sawPiAsk {
+    t.Fatalf("reachability missing pi-ask default harness: %+v", report.Resources)
+  }
+  if !sawGoogleGemini {
+    t.Fatalf("reachability did not normalize gemini provider alias to google: %+v", report.Resources)
   }
 }

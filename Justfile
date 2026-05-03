@@ -22,6 +22,8 @@ mod claude
 # Gemini CLI invokes
 mod gemini
 
+mod pi
+
 [private]
 default: build::default test::default
 

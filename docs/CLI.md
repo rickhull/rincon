@@ -11,10 +11,11 @@ Actions that read local state and require no arguments.
 | Action | Handler | Description |
 |---|---|---|
 | `tools` | `runTools` | Print available CLI tools from `$PATH` |
-| `status` | `runStatus` | Summarize harness, key, forge, and capability readiness; `verbose=1` appends reachability |
+| `status` | `runStatus` | Summarize discovered project, harness, key, forge, and capability readiness; `verbose=1` appends reachability |
 | `diagnostics` | `runDiagnostics` | Print environment: paths, config, tools, forges |
 | `capabilities` | `runCapabilities` | List capabilities and resolved harness availability |
 | `forge` | `runForge` | List known forges, or detail for a single forge with `forge=KEY` |
+| `init` | `runInit` | Create missing repo-local `.rincon.toml`, `.rincon/outcomes/`, and `RINCON.md` |
 
 ### Forge Management
 
@@ -88,6 +89,10 @@ Run bounded agent tasks. These do not resolve forge defaults.
 | `run` | `runHarnessTask` | Run a bounded agent task with a free-form embedded prompt (see `task=`, `model=`, `mode=`, `harness=`, `timeout=`) |
 | `run check` | `runHarnessCheck` | Verify that the resolved harness command is on PATH |
 | `do` | `runDo` | Run a capability from the catalog (see `name=`, `file=`, `files=`, `diff_base=`, `diff_head=`, `harness=`); see `docs/CAPABILITIES.md` |
+| `tick` | `runTick` | Select the next configured work item; `dry_run=1` previews, default runs the selected item |
+| `providers` | `runProviders` | List generated provider catalog entries |
+| `models` | `runModels` | List embedded generated model catalog; `filter=KEY` accepts provider keys or aliases |
+| `models refresh` | `runModelsRefresh` | Fetch live provider `/models` endpoints into the optional runtime cache |
 | `enable_gemini` | `runEnableGemini` | Configure `.gemini/settings.json` for headless use |
 
 ## Argument Keys
@@ -124,6 +129,7 @@ A subset; see `cli.Usage()` (`internal/cli/cli.go`) for the full list.
 | `work_item_id=ID` | Optional work item identifier | — |
 | `repo_path=PATH` | Local repo path | current directory |
 | `outcome_dir=PATH` | Outcome JSON output directory | `.rincon/outcomes` |
+| `selector=NAME` | Queue selector for `tick`; currently `oldest-labeled` | `oldest-labeled` |
 | `name=CAPABILITY` | Capability for `do` | — |
 | `file=PATH` | Input file for `input=file` capabilities | — |
 | `files=PATH,PATH` | Input files for `input=files` capabilities | — |
@@ -134,6 +140,46 @@ A subset; see `cli.Usage()` (`internal/cli/cli.go`) for the full list.
 Environment variables (`RINCON_*`) set defaults for most of these; see
 `applyEnvDefaults` in `internal/cli/cli.go`.
 
+## Repo-Local Defaults
+
+Most actions now discover the target project before dispatch:
+
+1. walk upward from the current directory for `.rincon.toml`
+2. fall back to the git worktree root when no config is found
+3. fill missing/default CLI config from `.rincon.toml`
+4. keep explicit `key=value` arguments and env-derived non-default values
+   as higher-priority overrides
+
+Supported repo-local sections are:
+
+- `[forge]`: `forge`, `repo`, `hostname`, `cli`, `label`
+- `[agent]`: `harness`, `provider`, `model`, `mode`, `outcome_dir`,
+  `timeout_seconds`, `instructions`
+- `[queue]`: `selector`, `state`, `limit`, `label`
+- `[state]`: `dir`, `outcome_dir`
+- `[guardrails]`: `require_clean_worktree`, `allow_push`,
+  `allowed_paths`, `blocked_paths`
+
+Only fields already connected to CLI config affect behavior today. The
+remaining fields are parsed so the repo control-plane schema can grow without
+breaking existing config files.
+
+`rincon init` bootstraps the repo-local control plane. It creates missing
+files/directories and reports existing ones without overwriting:
+
+- `.rincon.toml`
+- `.rincon/outcomes/`
+- `RINCON.md`
+
+`rincon tick dry_run=1` uses repo-local queue defaults to select one work
+item without running an agent. The first implemented selector is
+`oldest-labeled`, which selects the oldest open forge issue with the
+configured label and maps it to `triage_issue`.
+
+`rincon tick` takes a per-repo lock under `.rincon/`, runs the selected
+`triage_issue`, posts the configured comment output, writes normal
+`outcome.json`, and records the last tick in `.rincon/state.json`.
+
 ## Implementation Notes
 
 - `token` is defined as an `ActionName` in `kinds.go` but dispatched outside the
@@ -141,7 +187,5 @@ Environment variables (`RINCON_*`) set defaults for most of these; see
 - `run check` is a two-word action normalized to `run_check` in `main.go:63-66`.
 - Forge defaults are resolved only for actions listed in `shouldResolveForgeDefaults`
   (`main.go:99-108`): artifact operations, verification, and `list_repos`.
-- `do` does not resolve forge defaults — output is `report` only in the MVP-2
-  slate. Forge-channel output (issue / PR / comment) lands in MVP-3.
-- `do` is Tier A only in the shipped MVP-2 path. Tier B and Tier C catalog
-  entries are visible but return `FATAL_ERROR_UNSUPPORTED` when invoked.
+- `do` uses repo-local config for `repo_path`, harness/provider/model defaults,
+  outcome directory, and forge fields needed by forge output channels.

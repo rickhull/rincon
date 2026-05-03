@@ -330,6 +330,52 @@ func (a *FJAdapter) Comment() (string, error) {
   return "", nil
 }
 
+func (a *FJAdapter) ListComments(artifactID string) ([]Comment, error) {
+  if err := a.requireRepo(); err != nil {
+    return nil, err
+  }
+  path, err := a.repoPath("/issues/" + url.PathEscape(artifactID) + "/comments")
+  if err != nil {
+    return nil, err
+  }
+  var items []map[string]any
+  _, _, err = a.api(http.MethodGet, path, nil, nil, &items)
+  if err != nil {
+    return nil, err
+  }
+  comments := make([]Comment, 0, len(items))
+  for _, item := range items {
+    id, _ := stringField(item, "id")
+    body, _ := stringField(item, "body")
+    if id != "" {
+      comments = append(comments, Comment{ID: id, Body: body})
+    }
+  }
+  return comments, nil
+}
+
+func (a *FJAdapter) UpdateComment(commentID, body string) (string, error) {
+  if err := a.requireRepo(); err != nil {
+    return "", err
+  }
+  if err := a.requireIssue(); err != nil {
+    return "", err
+  }
+  path, err := a.repoPath("/issues/comments/" + url.PathEscape(commentID))
+  if err != nil {
+    return "", err
+  }
+  var result map[string]any
+  _, _, err = a.api(http.MethodPatch, path, nil, map[string]any{"body": body}, &result)
+  if err != nil {
+    return "", err
+  }
+  if u, ok := result["html_url"].(string); ok {
+    return u, nil
+  }
+  return "", nil
+}
+
 func (a *FJAdapter) Update() error {
   if err := a.requireRepo(); err != nil {
     return err

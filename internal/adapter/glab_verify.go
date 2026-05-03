@@ -4,8 +4,6 @@ import (
   "encoding/json"
   "fmt"
   "strings"
-
-  "github.com/rickhull/rincon/internal/diagnostics"
 )
 
 func (a *GLabAdapter) StatusBase() StatusBaseReport {
@@ -22,7 +20,7 @@ func (a *GLabAdapter) VerifyAuth() AuthReport {
     host = "gitlab.com"
   }
 
-  glabPath := diagnostics.CmdPath("glab")
+  glabPath := cmdPath("glab")
   if glabPath == "" {
     return AuthReport{Host: host, OK: false, Status: 127, Error: "glab not found"}
   }
@@ -46,7 +44,7 @@ func (a *GLabAdapter) VerifyRepo() RepoReport {
     return RepoReport{RepoPresent: false, OK: false, Error: "repo not provided"}
   }
 
-  if diagnostics.CmdPath("glab") == "" {
+  if cmdPath("glab") == "" {
     return RepoReport{RepoPresent: true, Repo: map[string]any{"name": a.Config.Repo}, OK: false, Status: 127, Error: "glab not found"}
   }
 

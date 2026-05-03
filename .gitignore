@@ -4,6 +4,7 @@
 
 # built by go
 bin/rincon
+bin/snorkel
 
 # local agent/runtime output
 .aider.chat.history.md

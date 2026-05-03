@@ -13,6 +13,7 @@ import (
   "github.com/rickhull/rincon/internal/forge"
   "github.com/rickhull/rincon/internal/git"
   "github.com/rickhull/rincon/internal/probe"
+  "github.com/rickhull/rincon/internal/readiness"
 )
 
 // RemoteInfo holds parsed git remote data and any matched forge metadata.
@@ -118,13 +119,13 @@ func CmdPath(tool string) string {
 }
 
 func PrintTools(w io.Writer) {
-  tools := []string{"gh", "glab", "fj", "tea", "jq", "git", "just", "go", "openssl", "curl", "uv"}
-  for _, t := range tools {
-    r := probe.BinaryProbe{Name: t}.Run(context.Background())
-    if r.Status == probe.StatusOK {
-      fmt.Fprintf(w, "%s: %s\n", t, r.Detail)
+  tools := readiness.ProbeTools(readiness.ToolNames)
+  for _, name := range readiness.ToolNames {
+    t := tools[name]
+    if t.Available {
+      fmt.Fprintf(w, "%s: %s\n", name, t.Path)
     } else {
-      fmt.Fprintf(w, "%s: not found\n", t)
+      fmt.Fprintf(w, "%s: not found\n", name)
     }
   }
 }
@@ -168,6 +169,22 @@ func PrintDiagnostics(w io.Writer, cfg *cli.Config) {
   fmt.Fprintf(w, "cli: %s\n", cfg.CLI.String())
   fmt.Fprintln(w, "")
 
+  project := readiness.Project(cfg)
+  fmt.Fprintln(w, "[project]")
+  if project.Root == "" {
+    fmt.Fprintln(w, "root: not discovered")
+  } else {
+    fmt.Fprintf(w, "root: %s\n", project.Root)
+    fmt.Fprintf(w, "config_path: %s\n", project.ConfigPath)
+    fmt.Fprintf(w, "config_found: %s\n", yesNo(project.ConfigFound))
+    if project.GitRoot != "" {
+      fmt.Fprintf(w, "git_root: %s\n", project.GitRoot)
+    } else {
+      fmt.Fprintln(w, "git_root: not found")
+    }
+  }
+  fmt.Fprintln(w, "")
+
   fp := func(path string, check probe.FileCheck) string {
     return yesNo(probe.FileProbe{Path: path, Check: check}.Run(context.Background()).Status == probe.StatusOK)
   }
@@ -189,12 +206,14 @@ func PrintDiagnostics(w io.Writer, cfg *cli.Config) {
   fmt.Fprintln(w, "")
 
   fmt.Fprintln(w, "[tools]")
-  for _, t := range []string{"gh", "jq", "just", "openssl", "curl", "systemctl", "loginctl"} {
-    r := probe.BinaryProbe{Name: t}.Run(context.Background())
-    if r.Status == probe.StatusOK {
-      fmt.Fprintf(w, "%s: %s\n", t, r.Detail)
+  diagnosticTools := []string{"gh", "jq", "just", "openssl", "curl", "systemctl", "loginctl"}
+  tools := readiness.ProbeTools(diagnosticTools)
+  for _, name := range diagnosticTools {
+    t := tools[name]
+    if t.Available {
+      fmt.Fprintf(w, "%s: %s\n", name, t.Path)
     } else {
-      fmt.Fprintf(w, "%s: missing\n", t)
+      fmt.Fprintf(w, "%s: missing\n", name)
     }
   }
   fmt.Fprintln(w, "")

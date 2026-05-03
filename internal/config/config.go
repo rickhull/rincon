@@ -31,6 +31,40 @@ type HarnessConfig struct {
   TimeoutSeconds int      `toml:"timeout_seconds,omitempty"`
   StdinFrom      string   `toml:"stdin_from,omitempty"`
   Model          string   `toml:"model,omitempty"`
+  OutputMode     string   `toml:"output_mode,omitempty"`
+}
+
+// AgentConfig holds repo-local defaults for harness execution.
+type AgentConfig struct {
+  Harness        string `toml:"harness,omitempty"`
+  Provider       string `toml:"provider,omitempty"`
+  Model          string `toml:"model,omitempty"`
+  Mode           string `toml:"mode,omitempty"`
+  Instructions   string `toml:"instructions,omitempty"`
+  OutcomeDir     string `toml:"outcome_dir,omitempty"`
+  TimeoutSeconds int    `toml:"timeout_seconds,omitempty"`
+}
+
+// QueueConfig holds repo-local defaults for selecting forge/local work.
+type QueueConfig struct {
+  Selector string `toml:"selector,omitempty"`
+  State    string `toml:"state,omitempty"`
+  Limit    int    `toml:"limit,omitempty"`
+  Label    string `toml:"label,omitempty"`
+}
+
+// GuardrailsConfig holds coarse repo-local safety policy.
+type GuardrailsConfig struct {
+  RequireCleanWorktree bool     `toml:"require_clean_worktree,omitempty"`
+  AllowPush            bool     `toml:"allow_push,omitempty"`
+  AllowedPaths         []string `toml:"allowed_paths,omitempty"`
+  BlockedPaths         []string `toml:"blocked_paths,omitempty"`
+}
+
+// StateConfig holds repo-local generated state/output paths.
+type StateConfig struct {
+  Dir        string `toml:"dir,omitempty"`
+  OutcomeDir string `toml:"outcome_dir,omitempty"`
 }
 
 // RinconConfig is the top-level structure of .rincon.toml.
@@ -38,8 +72,12 @@ type HarnessConfig struct {
 // Harness is keyed by harness name (e.g. "claude", "llm"). A name present
 // here replaces the corresponding embedded default wholesale.
 type RinconConfig struct {
-  Forge   *ForgeConfig              `toml:"forge,omitempty"`
-  Harness map[string]*HarnessConfig `toml:"harness,omitempty"`
+  Forge      *ForgeConfig              `toml:"forge,omitempty"`
+  Agent      *AgentConfig              `toml:"agent,omitempty"`
+  Queue      *QueueConfig              `toml:"queue,omitempty"`
+  Guardrails *GuardrailsConfig         `toml:"guardrails,omitempty"`
+  State      *StateConfig              `toml:"state,omitempty"`
+  Harness    map[string]*HarnessConfig `toml:"harness,omitempty"`
 }
 
 // Read decodes .rincon.toml at path. Returns an empty config (not an error)

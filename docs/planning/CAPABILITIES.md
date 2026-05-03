@@ -1,220 +1,225 @@
-# Capabilities — Open Questions and Post-MVP Work
+# Capabilities Planning
 
-Status: the v1 catalog (21 entries) and Tier A execution shipped
-2026-04-25. Reference docs:
+Status: active planning note.
 
-- `docs/CAPABILITIES.md` — implemented catalog, schema, dispatch, prompts
-- `docs/HARNESS_TUNING.md` — harness invocation catalog
-- `docs/AGENT_HARNESS.md` — runner contract
+Working capability behavior is documented in `docs/CAPABILITIES.md`.
+This file tracks capability questions that affect the new autonomous-loop
+MVP described in `MVP.md`.
 
-This doc tracks the open capability decisions that still affect the
-near-term staircase. It is no longer the place to grow the catalog in
-the abstract.
+Capabilities are no longer just a manual `rincon do` menu. They are the
+payloads that `rincon tick` can select, run, classify, and sync to the
+forge.
 
-Companion: `MVP.md` (phased plan), `VISION.md` (north star).
+## Role In The New MVP
 
-## Tight-Core Questions
+The MVP does not need a broad catalog. It needs one or two capabilities
+that exercise the full loop:
 
-### 1. `gh-read` carve-out vs prefetch
+- queue item in
+- repo/artifact context prepared by Rincon
+- available harness route selected
+- result classified
+- forge artifact updated
+- state recorded
 
-For `triage_issue`-class capabilities (input shape `artifact`):
+The best current candidates are:
 
-- Rincon runs `gh issue view N --json ...` outside the harness, pipes
-  the result in (Tier A shape, no carve-out).
-- Harness gets a sandboxed `gh` allowlist (Tier B + extra trust).
+| Capability | Why it matters | MVP fit |
+|---|---|---|
+| `triage_issue` | Starts from a forge artifact and returns a comment/update | strongest first loop |
+| `scan_repo` | Proves repo navigation and structured findings | good read-only analysis loop |
+| `review_file` / `spelling_grammar` | Proven issue-style structured output | useful regression checks |
+| `propose_fix` | Proves PR/write-capable loop | defer until PR/worktree stair |
 
-**Lean:** prefetch. Smaller permission surface, harness-agnostic. The
-implemented `prepareInput` dispatch in `internal/harness/do.go`
-returns `FATAL_ERROR_UNSUPPORTED` for `artifact` today; the prefetch
-implementation lands as part of MVP-4.
+## Active Decisions
 
-### 2. Diff fetch: harness or Rincon
+### 1. First Tick Capability
 
-For Tier A diff-shaped capabilities (`review_diff`, `commit_message`,
-`pr_description`), Rincon currently runs `git diff` outside the
-harness and pipes the result in.
+Lean: `triage_issue`.
 
-The alternative — granting the harness `subprocess` to run `git`
-itself — is rejected for now. Keeping the no-subprocess invariant for
-Tier A is what makes `llm` viable as a Tier A harness.
+Reason: it starts from a forge issue, uses the forge as the queue, and
+syncs naturally back to that same artifact as a comment. That matches the
+product loop better than a file-only report.
 
-### 3. First Tier B slice
+### 2. Forge Artifact Prefetch
 
-The question is no longer "what is the full Tier B design," but "which
-single Tier B capability should prove the next shape after forge output?"
+For artifact-shaped inputs, Rincon should fetch the issue/PR body through
+the forge adapter before invoking the harness. Do not grant broad forge CLI
+access to the agent for the first loop.
 
-Candidates:
+This keeps:
 
-- `triage_issue` — strongest forge fit, but needs `artifact` prefetch
-- `scan_repo` — simplest repo navigation shape
-- `propose_fix` — most ambitious, but highest implementation cost
+- forge tokens in Rincon's process
+- prompt shape harness-agnostic
+- retry/error behavior under Rincon control
 
-**Lean:** do not choose until Tier A forge output proves useful.
+### 3. RINCON.md Injection
 
-### 4. Network as a capability flag vs harness flag
+Instruction injection should be capability-aware.
 
-Today network access is a harness-config decision (e.g. codex's
-`sandbox_permissions=["network"]`). If a capability declares
-`network = true`, do we propagate that into harness args, or refuse
-to schedule on harnesses that can't enforce a network boundary?
+Lean:
 
-**Lean:** capability-level flag, refuse on harnesses without
-enforcement. Lands when `dependency_audit` becomes real.
+- off or minimal for small Tier A pipe-shaped tasks
+- on for repo-navigation, issue triage, and write-capable work
+- recorded in outcome metadata
+- configurable later per capability/route
 
-### 5. Capability inputs schema
+### 4. Route Selection
 
-Today the `do` action accepts a fixed set of input keys (`file=`,
-`files=`, `diff_base=`, `diff_head=`). A more declarative shape would
-be per-capability typed parameters with names like `target_file`,
-`base_ref`, etc., enabling `rincon do --explain review_file` to print
-expected inputs.
+Capabilities should be able to run with the user's actual tools:
 
-**Lean:** declared, simple types only (string, path, ref, int).
-Defer until the Tier B execution work surfaces a concrete need.
+- subscription harness, no API key
+- API-key route, no subscription harness
+- free gateway route
+- explicit repo override
 
-### 6. Per-capability timeout
+The capability catalog should express route preferences, but the status/tick
+surface must explain why a route was or was not chosen.
 
-Should each capability declare its own timeout, or inherit from
-harness? Tier A is short (≤2 min); Tier B `propose_fix` may need ≥10.
+### 5. Context Budget
 
-**Lean:** per-capability override post-MVP, with sensible defaults
-per tier. See `HARNESS_TUNING.md` planning §"Open Questions" item 2 for
-the resolution-order proposal.
+Context window is a first-class capability input. A route is not just
+`capability + harness + model`; it is:
 
-### 7. `review_file_to_issue` as a separate capability
+```text
+capability + input scope + instructions + harness overhead + model context
+```
 
-The vision listed `review_file_to_issue` as distinct from
-`review_file`. With output declared in the capability, two flavors are
-two capabilities. Acceptable, but it doubles the catalog size for
-every `report → issue` pair.
+Rincon should reason in usable context budgets, not advertised maximums.
+The effective budget is the model window minus:
 
-**Lean:** keep them as separate names; they need different prompts
-(one summarizes, the other proposes a forge title). Add as needed
-during MVP-3 when forge-channel output ships.
+- system/developer prompt or harness preamble
+- capability prompt
+- injected `RINCON.md` excerpt
+- queue item/artifact body
+- repo snippets, diffs, or file contents
+- output headroom
+- any hidden harness/tool overhead Rincon knows or can estimate
 
-### 8. Where does `RINCON.md` get injected
+Approximate planning bands:
 
-Always, or only when the capability opts in? Token cost vs context
-value. Tier A is most sensitive to token bloat.
+| Usable context | Reasonable capability shape |
+|---|---|
+| `10k` | Small Tier A transforms, issue triage with short body, one small file, terse instructions |
+| `25k` | Richer issue triage, one medium file, focused diff review, compact repo instructions |
+| `50k` | Multi-file review, small repo map plus selected files, more evidence before summarization |
+| `100k` | Repo scan over curated evidence, larger diffs, multi-artifact triage, stronger self-checking |
+| `200k` | Broad repo/documentation pass, large roadmap plus evidence pack, fewer forced summaries |
 
-**Lean:** opt-in per capability, default off for Tier A, default on
-for Tier B. RINCON.md injection itself is post-MVP.
+These bands are not quality guarantees. Some 200k routes are worse than a
+25k route with a better harness, model, and prompt. The point is to make
+scope decisions explicit:
+
+- what input can fit directly
+- what must be summarized
+- what should be retrieved lazily by an agentic harness
+- what should be split across ticks
+- how much output headroom is reserved
+
+Capability estimates should become self-tuning. Rincon can record predicted
+token demand before a run, observed token use after the run when the harness
+or provider exposes it, and rolling distribution summaries per
+capability/route/input shape. Route selection should prefer conservative
+quantiles such as P90/P95 over simple averages. The preferred shape is
+explicit: one prediction slot before the run, one outcome-summary slot after
+the run, and a mechanical recalculation of the next prediction whenever the
+outcome summary changes.
+
+For `tick`, Rincon should not depend on preserving a live model context
+between invocations. The durable continuation state should be external:
+`.rincon/state.json`, outcome files, forge artifacts, and concise summaries
+or references. A future harness may support session continuation, but that
+should be treated as an optimization with an explicit freshness/expiry
+record, not as the source of truth for the next tick.
+
+For provider probing, do not spend equal effort everywhere. Direct
+agent-oriented providers with known large windows can be marked
+`assumed_sufficient` for MVP routing. The important probes are gateways and
+variable model pools where a selected model may have 8k, 32k, 128k, or much
+larger context depending on live availability. See `CONTEXT_BUDGET.md`.
+
+### 6. Output Contract
+
+The autonomous loop needs a small set of output classifications:
+
+- success with findings/action
+- success with no findings
+- success with changes
+- policy violation
+- timeout
+- provider/rate-limit retry
+- hard failure
+
+The exact stdout format can vary by capability, but Rincon must classify
+the result before publishing or retrying.
+
+### 7. Write-Capable Capabilities
+
+`propose_fix` and `housekeeping_pr` should wait for the PR/worktree stair.
+They need branch lifecycle, path guardrails, commit policy, and PR
+create/update behavior. Do not let them steer the first tick loop.
 
 ## Deferred Schema Work
 
-Everything below is explicitly post-core. Keep it as a parking area, not
-as a driver of the current roadmap.
+Capability overlays remain plausible but are not required for the first
+autonomous-loop MVP.
 
-## Cost / Model Class
-
-Independent of harness, capabilities should declare a *minimum model
-class* below which results are not worth filing.
-
-| Class | Examples | Use for |
-|---|---|---|
-| `tiny` | Gemini Flash Lite, Llama 3.3 70B, Groq Compound Mini | Tier A & C summaries, commit messages |
-| `small` | Gemini 2.0 Flash, OR `:free` mid-tier | Tier A reviews, doc drift |
-| `medium` | DeepSeek V4 Flash, OR `:free` heavy, Sonnet | Tier B analysis, triage |
-| `large` | Opus, GPT-4 class | (none in v1) |
-
-For each priority-list entry, Rincon should pick the lowest model in
-the acceptable class that has free quota remaining. This is what makes
-free tiers production-viable. Not implemented; lands when provider-key
-probing does (post-MVP).
-
-## Tier B / Tier C Execution (post-core)
-
-The catalog declares 9 Tier B and 3 Tier C entries. They have catalog
-data, but they should remain planned until the core loop earns them.
-
-### Tier B prerequisites
-
-- 9 Tier B prompt templates under `internal/capabilities/prompts/`
-- Worktree setup/teardown (`internal/worktree`)
-- `allowed_writes` enforcement and post-hoc restore
-- `artifact` input shape (forge prefetch — see open question 1)
-- HEAD-movement detection and `git reset --soft <base>` collapse
-  (`docs/HARNESS_APPENDIX.md` §B.5)
-
-### Tier C prerequisites
-
-- 3 Tier C prompt templates
-- Forge prefetch helpers (issue list, PR list)
-- `git log` since-cutoff helper
-- Persistent "last cutoff" state (probably under `.rincon/state.json`)
-
-## Post-Core Capability Schema
-
-When the open questions above stabilize, the schema converges on
-something like this (illustrative; not yet committed):
+Possible future overlay shape:
 
 ```toml
-# user-overlay shape, not the embedded catalog
-[capability.review_file]
-tier            = "A"             # A | B | C
-input           = "file"          # none | file | files | diff | artifact
-output          = "report"        # report | issue | pull_request | comment | none
-tools           = []              # subset of read/edit/write/subprocess/network
-network         = false
-inject_rincon_md = false
-timeout_seconds = 120
-priority        = ["llm", "pi", "opencode", "gemini", "codex", "claude"]
-model_class     = "small"         # tiny | small | medium | large
-prompt          = "..."           # template, optional override
+[capability.triage_issue]
+output = "comment"
+instructions = true
+timeout_seconds = 300
+min_context_tokens = 10000
+preferred_context_tokens = 25000
+priority = ["pi-nav", "codex", "claude"]
+
+[capability.scan_repo]
+output = "issue"
+allowed_tools = ["read", "grep"]
+model_class = "medium"
+min_context_tokens = 25000
+preferred_context_tokens = 100000
 ```
 
-A user overlay in `.rincon.toml` could override any of these fields or
-extend the catalog with new capabilities. The merged catalog view is
-what `rincon capabilities` would show.
+Commit to overlay schema only after the loop proves which fields users
+actually need to tune.
 
-The schema becomes commit-able when:
+## Model Classes
 
-- All 21 v1 catalog entries fill in cleanly, no surprises
-- The cross-cutting dimensions stop growing (no new "we forgot X")
-- The harness fit table is stable across two iterations
-- The permission matrix has no `maybe` cells
+Model/cost classes are useful later, especially for free-tier routing, but
+they are not an MVP blocker.
 
-We are not there yet. Treat this as a parking area, not an active design
-target.
+Potential classes:
 
-## Per-Harness Capability Card (planning notes)
+| Class | Use |
+|---|---|
+| `tiny` | summaries, spelling, low-risk reports |
+| `small` | file review, doc drift |
+| `medium` | issue triage, repo scan |
+| `large` | rare high-value analysis |
 
-Quick reference for which harness brings what. The implementation is
-in `internal/harness/harness.toml`; this section captures the
-rationale.
+For now, route readiness and explicit user choice matter more than automatic
+cost optimization.
 
-### `llm` (Tier A only)
+## Capability Drill-Down
 
-Pipe in, text out. Zero tool use. Provider-agnostic via plugin
-ecosystem (`llm install llm-gemini`, etc.). Cheapest path; doesn't
-help with anything that needs to look around the repo.
+`rincon status` answers "is this repo generally ready?" A future
+capability drill-down should answer:
 
-### `pi`
+```sh
+rincon capabilities cap=triage_issue
+```
 
-Explicit `--tools` allowlist (driven by `{pi_tools}`) is the cleanest
-security model. `--print` + `--no-session` for one-shot. Best for
-read-mostly Tier B work. Doesn't ship with web fetch.
+Expected information:
 
-### `opencode`
-
-Open-source. Generic harness contract works without special
-configuration. `--dangerously-skip-permissions` for headless. Good
-fallback when `pi` isn't installed.
-
-### `codex`
-
-`exec --ephemeral` + `workspace-write` sandbox (driven by
-`{codex_sandbox}`) is the strongest worktree bound. Network is opt-in
-via `sandbox_permissions=["network"]`. Best fit for `propose_fix` and
-`housekeeping_pr` because file edits are sandboxed.
-
-### `claude`
-
-Powerful but needs `.claude/settings.json` curated for headless safe
-use. Defer until the canonical settings file exists (see
-`HARNESS_PROPOSAL.md` §6.3).
-
-### `gemini`
-
-`--yolo --prompt-file` for headless. CLI is in flux. Treat as
-analysis-only first; hold off on letting it write.
+- required input and output channel
+- estimated prompt/input/output token budget
+- minimum and preferred context window
+- configured queue compatibility
+- candidate harness/model routes
+- missing keys/auth/subscription status
+- whether the configured input will fit, summarize, retrieve, or split
+- expected instruction injection
+- reason for chosen route or failure

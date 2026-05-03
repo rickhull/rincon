@@ -71,6 +71,21 @@ func initClient(t *testing.T) *Client {
   return c
 }
 
+// runInTempDir runs a client command from a temporary directory.
+func runInTempDir(t *testing.T, c *Client, args ...string) Result {
+  t.Helper()
+  tmpDir := t.TempDir()
+  oldWd, err := os.Getwd()
+  if err != nil {
+    t.Fatalf("getwd: %v", err)
+  }
+  if err := os.Chdir(tmpDir); err != nil {
+    t.Fatalf("chdir: %v", err)
+  }
+  defer os.Chdir(oldWd)
+  return c.Run(args...)
+}
+
 // --- Local-only tests ---
 
 func TestNoArgsShowsUsage(t *testing.T) {
@@ -386,7 +401,8 @@ func TestUpdateIssue(t *testing.T) {
 
 func TestCreateMissingRepo(t *testing.T) {
   c := initClient(t)
-  r := c.Run("create", "forge=github", "cli=gh", "artifact=issue",
+  // Run from temp dir to avoid loading .rincon.toml config file.
+  r := runInTempDir(t, c, "create", "forge=github", "cli=gh", "artifact=issue",
     "title=T", "body=B")
   if r.ExitCode != 1 {
     t.Fatalf("expected exit 1, got %d", r.ExitCode)

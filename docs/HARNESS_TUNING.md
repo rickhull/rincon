@@ -20,7 +20,7 @@ that formalizes provider/model resolution.
 ## Built-in defaults
 
 The defaults are Go struct literals in `LoadDefaultHarnesses()` inside
-`internal/harness/harness.go`. Six entries are provided:
+`internal/harness/harness.go`. Core entries include:
 
 | Name | Command | Key args | Timeout |
 |------|---------|----------|---------|
@@ -29,8 +29,8 @@ The defaults are Go struct literals in `LoadDefaultHarnesses()` inside
 | `dirac` | `dirac` | `-y --provider {provider_slug} --model {provider_model}` (stdin_from=prompt) | 1800s |
 | `gemini` | `gemini` | `--yolo --prompt-file {prompt_file}` | 1800s |
 | `opencode` | `opencode` | `run --dangerously-skip-permissions --model {model} {prompt_file}` | 1800s |
-| `pi` | `pi` | `--no-session --print --tools {pi_tools} --model {model} {prompt_file}` | 600s |
-| `llm` | `llm` | `--model {model}` (stdin_from=prompt) | 300s |
+| `pi` | `pi` | `--no-session --print --mode json --tools {pi_tools} --provider {provider_slug} --model {provider_model}` (stdin_from=prompt) | 600s |
+| `llm` | `llm` | `--model {provider_model}` (stdin_from=prompt) | 300s |
 
 ## Provider model
 
@@ -65,22 +65,24 @@ plan.
 
 **Community harnesses — provider routing via catalog.** `dirac`, `pi`,
 `opencode`, and `llm` are provider-agnostic. Each harness entry declares a
-`provider` field (e.g., `"openrouter"`) resolved through the embedded
-provider catalog (`internal/provider/providers.config`). The
-`{model}` token resolves to the qualified provider/model string:
+`provider` field (e.g., `"openrouter"`) resolved through the generated
+provider catalog (`internal/provider/models.json` plus
+`internal/provider/providers.overlay`). The `{model}` token resolves to
+the qualified provider/model string:
 
 | Harness | Provider | Key | Model arg in embedded args |
 |---|---|---|---|
 | `dirac` | openrouter | `OPENROUTER_API_KEY` | `--provider {provider_slug} --model {provider_model}` |
-| `pi` | openrouter | `OPENROUTER_API_KEY` | `--model {model}` |
+| `pi` / `pi-ask` / `pi-nav` | openrouter | `OPENROUTER_API_KEY` | `--provider {provider_slug} --model {provider_model}` |
 | `opencode` | openrouter | `OPENROUTER_API_KEY` | `--model {model}` |
-| `llm` | openrouter | `OPENROUTER_API_KEY` (+ provider plugin when needed) | `--model {model}` |
+| `llm` | openrouter | `OPENROUTER_API_KEY` (+ provider plugin when needed) | `--model {provider_model}` |
 
 The default model is provider-derived when the catalog has a
-default. `pi`, `opencode`, and `llm` receive the qualified `{model}`
-token. `dirac` receives explicit `{provider_slug}` plus native
-`{provider_model}` because its CLI validates provider and model as
-separate fields. Override per harness with
+default. `opencode` receives the qualified `{model}` token. `dirac`,
+`pi`, `pi-ask`, and `pi-nav` receive explicit `{provider_slug}` plus
+native `{provider_model}`. `llm` receives `{provider_model}` because its
+plugin-selected model names are provider-native at invocation time.
+Override per harness with
 `[harness.<name>].model = "..."`, or globally with `model=...` on the CLI.
 
 The distinction is harness-specific, not aesthetic:
@@ -88,10 +90,10 @@ The distinction is harness-specific, not aesthetic:
 - `opencode` documents `--model` as `provider/model` and lists OpenRouter
   models as `openrouter/<native-model>`, so it should receive `{model}`.
 - `pi` accepts both `--provider <name> --model <native-model>` and
-  `--model <provider>/<native-model>`. Rincon uses the latter to keep the
-  invocation shape aligned with `opencode` and `llm`.
-- `llm` provider plugins use provider-qualified model IDs, so it should
-  receive `{model}`.
+  `--model <provider>/<native-model>`. Rincon uses the explicit provider
+  form so provider aliases and native model IDs stay separate.
+- `llm` provider plugins are selected by the resolved provider; the model
+  argument is the native ID after provider qualification is stripped.
 - `dirac` requires `--provider` when routing explicitly and stores the model
   under the selected provider's native model key, so it should receive
   `{provider_slug}` plus `{provider_model}`.
@@ -99,19 +101,11 @@ The distinction is harness-specific, not aesthetic:
   commercial single-provider harnesses, so it keeps its own provider key
   and default model rather than going through `{model}`.
 
-For `llm`, Rincon formats the final `--model` argument via
-`provider.LLMModelID`. If the model string is already prefixed with a
-known provider slug (e.g. `groq/llama-3.3-70b-versatile`), it is passed
-through as-is. Otherwise, a prefix is added per provider:
-
-- OpenRouter: `openrouter/<model>`
-- Groq: `groq/<model>`
-- Mistral: `mistral/<model>`
-- Anthropic / Google / DeepSeek / xAI: bare model id
-
-This means `model=groq/llama-3.3-70b-versatile` routes correctly through
-the groq plugin regardless of which provider the harness was configured
-with.
+For `llm`, Rincon resolves the provider first, then expands
+`{provider_model}` with `RouteResolution.NativeModelID()`. A qualified
+model such as `groq/llama-3.3-70b-versatile` becomes
+`llama-3.3-70b-versatile` for a Groq route; a gateway route such as
+`openrouter/qwen/qwen3-coder:free` becomes `qwen/qwen3-coder:free`.
 
 ## The Full Validity Chain
 
@@ -220,6 +214,40 @@ the plugin var differs from the standard API key var:
 `ANTHROPIC_API_KEY` and `XAI_API_KEY` match the llm plugin vars and need
 no mapping. If the llm var is already set in the environment, the mapping
 does not override it.
+
+## Provider slug cross-reference
+
+Each harness has its own names for providers. Rincon's canonical provider
+names follow pi's registry (the source of the embedded model catalog from
+`snorkel inhale`). When a harness uses a different name, the provider catalog
+maps the canonical name to the harness-native slug via per-harness aliases.
+
+| Canonical (pi) | llm | dirac | opencode | aider | Notes |
+|---|---|---|---|---|---|
+| `anthropic` | `anthropic` | `anthropic` | `anthropic` | (via openrouter) | all agree |
+| `google` | `gemini` | — | `Google` | (via openrouter) | llm uses `gemini/` model prefix; pi and opencode use `google` |
+| `groq` | `groq` | `groq` | `Groq` | (via openrouter) | prefix matches |
+| `openrouter` | `openrouter` | `openrouter` | `OpenRouter` | `openrouter` | all agree |
+| `mistral` | `mistral` | `mistral` | `Mistral` | (via openrouter) | prefix matches |
+| `deepseek` | `deepseek` | `deepseek` | `DeepSeek` | (via openrouter) | prefix matches |
+| `xai` | `xai` | `xai` | `xAI` | (via openrouter) | prefix matches |
+| `zai` | `zai` | `zai` | — | — | prefix matches |
+| `openai` | — | `openai-native` | — | — | dirac distinguishes native from gateway-routed |
+| `vercel-ai-gateway` | — | — | `Vercel AI Gateway` | — | opencode display name; API key is `AI_GATEWAY_API_KEY` |
+
+Provider aliases are maintained in `internal/provider/providers.overlay`
+and emitted into `internal/provider/catalog_generated.go`:
+
+| Canonical | Harness | Alias | Reason |
+|---|---|---|---|
+| `google` | llm | `gemini` | llm's plugin uses `gemini/` as the model prefix |
+| `google` | pi | `google` | pi's `--provider` flag and model registry use the company name |
+| `openai` | dirac | `openai-native` | dirac distinguishes native OpenAI from gateway-routed |
+
+All other providers use the canonical name across all harnesses. The alias
+system is deliberately small — when the alias matches the canonical name (as
+with `google` → pi's `google`), the mapping is a no-op but kept explicit for
+clarity.
 
 ## Schema
 

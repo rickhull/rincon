@@ -8,6 +8,7 @@ import (
   "os"
   "path/filepath"
   "sort"
+  "strconv"
   "strings"
   "time"
 )
@@ -21,8 +22,20 @@ const (
 // ModelInfo is the normalized per-model record extracted from a provider's
 // /models response.
 type ModelInfo struct {
-  ID string `json:"id"`
+  ID               string  `json:"id"`
+  ContextTokens    int     `json:"context_tokens,omitempty"`
+  OutputTokens     int     `json:"output_tokens,omitempty"`
+  ToolUse          string  `json:"tool_use,omitempty"`
+  Free             string  `json:"free,omitempty"`
+  PromptUSDPerMTok float64 `json:"prompt_usd_per_mtok,omitempty"`
+  OutputUSDPerMTok float64 `json:"output_usd_per_mtok,omitempty"`
 }
+
+const (
+  TriYes     = "yes"
+  TriNo      = "no"
+  TriUnknown = ""
+)
 
 // ModelCache is the on-disk shape written to ~/.cache/rincon/models/<key>.json.
 type ModelCache struct {
@@ -48,9 +61,8 @@ func cachePath(key string) string {
   return filepath.Join(CacheDir(), key+".json")
 }
 
-// ModelsURL returns the full /models endpoint URL for a provider, before
-// applying any auth-style query-string transformation.
-func ModelsURL(m Metadata) string {
+// ModelsURL returns the full /models endpoint URL for a provider.
+func ModelsURL(m Provider) string {
   path := m.ModelsPath
   if path == "" {
     path = defaultModelsPath
@@ -61,10 +73,7 @@ func ModelsURL(m Metadata) string {
 // FetchModels GETs the named provider's /models endpoint, parses common
 // response shapes, and writes the normalized result to the XDG cache.
 func FetchModels(key string) (*ModelCache, error) {
-  m, ok, err := Lookup(key)
-  if err != nil {
-    return nil, err
-  }
+  m, ok := Lookup(key)
   if !ok {
     return nil, fmt.Errorf("unknown provider: %s", key)
   }
@@ -111,7 +120,7 @@ func FetchModels(key string) (*ModelCache, error) {
   if resp.StatusCode >= 300 {
     return nil, fmt.Errorf("%s: HTTP %d: %s", key, resp.StatusCode, truncate(body))
   }
-  models, err := parseModelList(body)
+  models, err := parseModelList(key, body)
   if err != nil {
     return nil, fmt.Errorf("%s: parse: %w", key, err)
   }
@@ -145,22 +154,15 @@ func ReadCache(key string) (*ModelCache, error) {
   return &cache, nil
 }
 
-// FreeTier values:
-//   - "all"    every listed model is reachable on the provider's free tier
-//   - "tagged" the response tags individual free models (today: openrouter
-//     uses a ":free" suffix on the id)
-//   - "none"   no free tier; filtering for free yields nothing
-//   - ""       unknown / not declared; treated like "none"
+// Free tier constants.
 const (
   FreeTierAll    = "all"
   FreeTierTagged = "tagged"
   FreeTierNone   = "none"
 )
 
-// IsFreeModel reports whether the given model id is on the provider's free
-// tier. Driven by the catalog free_tier field; for "tagged" providers the
-// per-model rule is currently the openrouter ":free" suffix convention.
-func IsFreeModel(m Metadata, modelID string) bool {
+// IsFreeModel reports whether the given model id is on the provider's free tier.
+func IsFreeModel(m Provider, modelID string) bool {
   switch m.FreeTier {
   case FreeTierAll:
     return true
@@ -171,8 +173,7 @@ func IsFreeModel(m Metadata, modelID string) bool {
 }
 
 // FilterFreeModels returns the subset of models on the provider's free tier.
-// For FreeTierAll providers the input is returned unchanged.
-func FilterFreeModels(m Metadata, models []ModelInfo) []ModelInfo {
+func FilterFreeModels(m Provider, models []ModelInfo) []ModelInfo {
   if m.FreeTier == FreeTierAll {
     return models
   }
@@ -189,7 +190,6 @@ func FilterFreeModels(m Metadata, models []ModelInfo) []ModelInfo {
 }
 
 // FilterByFamily returns the subset whose id begins with "<family>/".
-// Bare-id providers (no slash in any id) yield an empty result.
 func FilterByFamily(family string, models []ModelInfo) []ModelInfo {
   if family == "" {
     return models
@@ -204,26 +204,20 @@ func FilterByFamily(family string, models []ModelInfo) []ModelInfo {
   return out
 }
 
-// specialtyPatterns are id substrings (case-insensitive) for non-assistant
-// models: classifiers, moderation/safety filters, OCR, audio, embeddings.
-// These cannot serve a chat-completion contract.
+// specialtyPatterns are id substrings for non-assistant models.
 var specialtyPatterns = []string{
   "whisper",
   "tts",
-  "embed", // matches "embed", "embedding"
-  "guard", // matches "llama-guard", "prompt-guard"
+  "embed",
+  "guard",
   "moderation",
   "safeguard",
   "ocr",
 }
 
-// minContextLength is the smallest openrouter context_length we keep by
-// default; below this a model cannot hold meaningful prompt + repo context.
 const minContextLength = 8192
 
-// HardOutByID reports whether a model id is hard-excluded for rincon by id
-// alone (specialty classifiers, OCR, embeddings, etc.). Universal across
-// providers.
+// HardOutByID reports whether a model id is hard-excluded by id alone.
 func HardOutByID(id string) bool {
   low := strings.ToLower(id)
   for _, pat := range specialtyPatterns {
@@ -234,27 +228,22 @@ func HardOutByID(id string) bool {
   return false
 }
 
-// HardOutByContext reports whether a model is hard-excluded due to a context
-// window below minContextLength. Returns false when context length is unknown
-// (most providers don't surface it; only openrouter does today).
+// HardOutByContext reports whether a model is hard-excluded due to tiny context.
 func HardOutByContext(ctx int) bool {
   return ctx > 0 && ctx < minContextLength
 }
 
-// FilterDefault drops the hard-out set: id-based specialty matches always,
-// and openrouter's tiny-context entries when the raw response exposes
-// context_length. Other providers fall through unchanged for context.
+// FilterDefault drops the hard-out set.
 func FilterDefault(cache *ModelCache) []ModelInfo {
   if cache == nil {
     return nil
   }
-  contexts := openrouterContextLengths(cache)
   out := make([]ModelInfo, 0, len(cache.Models))
   for _, m := range cache.Models {
     if HardOutByID(m.ID) {
       continue
     }
-    if ctx, ok := contexts[m.ID]; ok && HardOutByContext(ctx) {
+    if HardOutByContext(m.ContextTokens) {
       continue
     }
     out = append(out, m)
@@ -262,31 +251,7 @@ func FilterDefault(cache *ModelCache) []ModelInfo {
   return out
 }
 
-// openrouterContextLengths extracts {id: context_length} from the cached
-// raw response for openrouter. Returns nil for non-openrouter caches or
-// when the raw payload is absent.
-func openrouterContextLengths(cache *ModelCache) map[string]int {
-  if cache == nil || cache.Provider != "openrouter" || len(cache.Raw) == 0 {
-    return nil
-  }
-  var parsed struct {
-    Data []struct {
-      ID            string `json:"id"`
-      ContextLength int    `json:"context_length"`
-    } `json:"data"`
-  }
-  if err := json.Unmarshal(cache.Raw, &parsed); err != nil {
-    return nil
-  }
-  out := make(map[string]int, len(parsed.Data))
-  for _, d := range parsed.Data {
-    out[d.ID] = d.ContextLength
-  }
-  return out
-}
-
 // FilterByMatch returns the subset whose id contains the given substring.
-// An empty match returns the input unchanged.
 func FilterByMatch(match string, models []ModelInfo) []ModelInfo {
   if match == "" {
     return models
@@ -303,20 +268,39 @@ func FilterByMatch(match string, models []ModelInfo) []ModelInfo {
 // CachedProviders returns the catalog keys that have a cache file on disk,
 // in catalog order.
 func CachedProviders() ([]string, error) {
-  all, err := All()
-  if err != nil {
-    return nil, err
-  }
+  all := All()
   var out []string
-  for _, m := range all {
-    if _, err := os.Stat(cachePath(m.Key)); err == nil {
-      out = append(out, m.Key)
+  for _, p := range all {
+    if _, err := os.Stat(cachePath(p.Key)); err == nil {
+      out = append(out, p.Key)
     }
   }
   return out, nil
 }
 
-func parseModelList(body []byte) ([]ModelInfo, error) {
+func parseModelList(key string, body []byte) ([]ModelInfo, error) {
+  switch key {
+  case "openrouter":
+    return parseOpenRouter(body)
+  case "groq":
+    return parseGroq(body)
+  case "google":
+    return parseGemini(body)
+  case "anthropic":
+    return parseAnthropic(body)
+  case "mistral":
+    return parseMistral(body)
+  default:
+    return parseGeneric(body)
+  }
+}
+
+func sortByID(out []ModelInfo) []ModelInfo {
+  sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+  return out
+}
+
+func parseGeneric(body []byte) ([]ModelInfo, error) {
   var generic struct {
     Data []struct {
       ID string `json:"id"`
@@ -349,8 +333,189 @@ func parseModelList(body []byte) ([]ModelInfo, error) {
     }
     add(strings.TrimPrefix(mm.Name, "models/"))
   }
-  sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-  return out, nil
+  return sortByID(out), nil
+}
+
+func parseOpenRouter(body []byte) ([]ModelInfo, error) {
+  var parsed struct {
+    Data []struct {
+      ID                  string   `json:"id"`
+      ContextLength       int      `json:"context_length"`
+      SupportedParameters []string `json:"supported_parameters"`
+      TopProvider         struct {
+        ContextLength       int `json:"context_length"`
+        MaxCompletionTokens int `json:"max_completion_tokens"`
+      } `json:"top_provider"`
+      Pricing struct {
+        Prompt     string `json:"prompt"`
+        Completion string `json:"completion"`
+      } `json:"pricing"`
+    } `json:"data"`
+  }
+  if err := json.Unmarshal(body, &parsed); err != nil {
+    return nil, err
+  }
+  out := make([]ModelInfo, 0, len(parsed.Data))
+  for _, d := range parsed.Data {
+    id := strings.TrimSpace(d.ID)
+    if id == "" {
+      continue
+    }
+    ctx := d.TopProvider.ContextLength
+    if ctx == 0 {
+      ctx = d.ContextLength
+    }
+    tool := TriNo
+    for _, p := range d.SupportedParameters {
+      if p == "tools" || p == "tool_choice" {
+        tool = TriYes
+        break
+      }
+    }
+    promptUSD := parsePriceUSDPerMTok(d.Pricing.Prompt)
+    outputUSD := parsePriceUSDPerMTok(d.Pricing.Completion)
+    havePrice := d.Pricing.Prompt != "" || d.Pricing.Completion != ""
+    free := TriUnknown
+    if strings.HasSuffix(id, ":free") {
+      free = TriYes
+    } else if havePrice && promptUSD == 0 && outputUSD == 0 {
+      free = TriYes
+    } else if havePrice {
+      free = TriNo
+    }
+    out = append(out, ModelInfo{
+      ID:               id,
+      ContextTokens:    ctx,
+      OutputTokens:     d.TopProvider.MaxCompletionTokens,
+      ToolUse:          tool,
+      Free:             free,
+      PromptUSDPerMTok: promptUSD,
+      OutputUSDPerMTok: outputUSD,
+    })
+  }
+  return sortByID(out), nil
+}
+
+func parseGroq(body []byte) ([]ModelInfo, error) {
+  var parsed struct {
+    Data []struct {
+      ID                  string `json:"id"`
+      ContextWindow       int    `json:"context_window"`
+      MaxCompletionTokens int    `json:"max_completion_tokens"`
+    } `json:"data"`
+  }
+  if err := json.Unmarshal(body, &parsed); err != nil {
+    return nil, err
+  }
+  out := make([]ModelInfo, 0, len(parsed.Data))
+  for _, d := range parsed.Data {
+    id := strings.TrimSpace(d.ID)
+    if id == "" {
+      continue
+    }
+    out = append(out, ModelInfo{
+      ID:            id,
+      ContextTokens: d.ContextWindow,
+      OutputTokens:  d.MaxCompletionTokens,
+    })
+  }
+  return sortByID(out), nil
+}
+
+func parseGemini(body []byte) ([]ModelInfo, error) {
+  var parsed struct {
+    Models []struct {
+      Name             string `json:"name"`
+      InputTokenLimit  int    `json:"inputTokenLimit"`
+      OutputTokenLimit int    `json:"outputTokenLimit"`
+    } `json:"models"`
+  }
+  if err := json.Unmarshal(body, &parsed); err != nil {
+    return nil, err
+  }
+  out := make([]ModelInfo, 0, len(parsed.Models))
+  for _, m := range parsed.Models {
+    id := strings.TrimSpace(strings.TrimPrefix(m.Name, "models/"))
+    if id == "" {
+      continue
+    }
+    out = append(out, ModelInfo{
+      ID:            id,
+      ContextTokens: m.InputTokenLimit,
+      OutputTokens:  m.OutputTokenLimit,
+    })
+  }
+  return sortByID(out), nil
+}
+
+func parseAnthropic(body []byte) ([]ModelInfo, error) {
+  var parsed struct {
+    Data []struct {
+      ID             string `json:"id"`
+      MaxInputTokens int    `json:"max_input_tokens"`
+      MaxTokens      int    `json:"max_tokens"`
+    } `json:"data"`
+  }
+  if err := json.Unmarshal(body, &parsed); err != nil {
+    return nil, err
+  }
+  out := make([]ModelInfo, 0, len(parsed.Data))
+  for _, d := range parsed.Data {
+    id := strings.TrimSpace(d.ID)
+    if id == "" {
+      continue
+    }
+    out = append(out, ModelInfo{
+      ID:            id,
+      ContextTokens: d.MaxInputTokens,
+      OutputTokens:  d.MaxTokens,
+    })
+  }
+  return sortByID(out), nil
+}
+
+func parseMistral(body []byte) ([]ModelInfo, error) {
+  var parsed struct {
+    Data []struct {
+      ID               string `json:"id"`
+      MaxContextLength int    `json:"max_context_length"`
+      Capabilities     struct {
+        FunctionCalling bool `json:"function_calling"`
+      } `json:"capabilities"`
+    } `json:"data"`
+  }
+  if err := json.Unmarshal(body, &parsed); err != nil {
+    return nil, err
+  }
+  out := make([]ModelInfo, 0, len(parsed.Data))
+  for _, d := range parsed.Data {
+    id := strings.TrimSpace(d.ID)
+    if id == "" {
+      continue
+    }
+    tool := TriNo
+    if d.Capabilities.FunctionCalling {
+      tool = TriYes
+    }
+    out = append(out, ModelInfo{
+      ID:            id,
+      ContextTokens: d.MaxContextLength,
+      ToolUse:       tool,
+    })
+  }
+  return sortByID(out), nil
+}
+
+func parsePriceUSDPerMTok(s string) float64 {
+  s = strings.TrimSpace(s)
+  if s == "" {
+    return 0
+  }
+  v, err := strconv.ParseFloat(s, 64)
+  if err != nil {
+    return 0
+  }
+  return v * 1e6
 }
 
 func writeCache(key string, cache *ModelCache) error {

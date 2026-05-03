@@ -7,7 +7,7 @@ import (
   "strings"
 
   "github.com/rickhull/rincon/internal/cli"
-  "github.com/rickhull/rincon/internal/diagnostics"
+  "github.com/rickhull/rincon/internal/probe"
 )
 
 // Package-level helpers shared by all adapters.
@@ -130,7 +130,7 @@ func (a *baseAdapter) StatusTools(tools ...string) StatusToolsReport {
 }
 
 func toolStatus(a *baseAdapter, name string) ToolStatus {
-  p := diagnostics.CmdPath(name)
+  p := cmdPath(name)
   found := p != ""
   info := ToolStatus{Found: found, Path: p}
   if !found {
@@ -271,7 +271,7 @@ func labelsFromAny(v any) []string {
 }
 
 func (a *baseAdapter) VerifyGit() GitReport {
-  gitPath := diagnostics.CmdPath("git")
+  gitPath := cmdPath("git")
   if gitPath == "" {
     return GitReport{Found: false, Error: "git not found", InsideStatus: 127}
   }
@@ -295,4 +295,24 @@ func (a *baseAdapter) VerifyGit() GitReport {
       "origin": strings.TrimRight(originErr, "\n"),
     },
   }
+}
+
+func cmdPath(tool string) string {
+  r := probe.BinaryProbe{Name: tool}.Run(context.Background())
+  if r.Status == probe.StatusOK {
+    return r.Detail
+  }
+  return ""
+}
+
+// ListComments returns a list of comments on an artifact.
+// Default implementation returns unsupported error; adapters should override.
+func (a *baseAdapter) ListComments(artifactID string) ([]Comment, error) {
+  return nil, &UnsupportedError{CLI: a.Config.CLI.String(), Action: "list_comments"}
+}
+
+// UpdateComment updates a specific comment by ID.
+// Default implementation returns unsupported error; adapters should override.
+func (a *baseAdapter) UpdateComment(commentID, body string) (string, error) {
+  return "", &UnsupportedError{CLI: a.Config.CLI.String(), Action: "update_comment"}
 }

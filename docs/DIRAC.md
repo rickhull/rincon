@@ -84,6 +84,25 @@ Practical result:
 Dirac supports many providers, including `openrouter`, `anthropic`,
 `openai`, `gemini`, `groq`, `mistral`, `xai`, and `dirac`.
 
+Provider slug mapping for dirac (canonical pi name → dirac slug):
+
+| Canonical (pi) | Dirac `--provider` value |
+|---|---|
+| `anthropic` | `anthropic` |
+| `openrouter` | `openrouter` |
+| `groq` | `groq` |
+| `mistral` | `mistral` |
+| `deepseek` | `deepseek` |
+| `xai` | `xai` |
+| `zai` | `zai` |
+| `openai` | `openai-native` |
+| `google` | — (not observed in dirac provider list) |
+
+The `openai` → `openai-native` alias is configured in
+`internal/provider/providers.config` as `openai.aliases.dirac=openai-native`.
+This is the only dirac-specific alias; all other providers use their canonical
+names.
+
 For Rincon, the built-in route is OpenRouter:
 
 ```text

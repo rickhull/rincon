@@ -166,11 +166,11 @@ This also means the data model should distinguish:
 And the provider should not remain only an implication of argv
 templates. Rincon should eventually know, as data:
 
-- provider name
+- provider name (canonical, following pi's registry)
 - provider kind (`direct` vs `gateway`)
-- auth env vars
-- API base
-- model naming expectations
+- auth env vars (from `providers.overlay`, merged at generation time)
+- API base (from pi's `models.generated.ts`, harvested by `snorkel inhale`)
+- per-harness slug aliases (only where a harness diverges from canonical names)
 - optional discovery or auth-ack surfaces
 
 ### 3. Auth Material
@@ -235,17 +235,47 @@ The cost model should therefore track separate axes:
 
 A model spec is the model string Rincon or the harness intends to use.
 
-Model IDs follow a `<provider>/<family>/<model>` convention, where the
-family segment may be absent for direct providers:
+### Canonical provider names
 
-- `openrouter/openrouter/free` — provider=openrouter, family=openrouter, model=free
-- `openrouter/qwen/qwen3-coder:free` — provider=openrouter, family=qwen, model=qwen3-coder:free
-- `groq/llama-3.3-70b-versatile` — provider=groq, model=llama-3.3-70b-versatile
-- `mistral/mistral-large-latest` — provider=mistral, model=mistral-large-latest
+Rincon's canonical provider names follow pi's model registry, which is the
+source of the embedded model catalog harvested by `snorkel inhale` into
+`internal/provider/models.json`. This catalog is the single source of truth
+for provider identity, base URLs, cost data, context windows, and capability
+flags.
 
-Gateway providers (openrouter, vercel) add a family segment to disambiguate
-which upstream provider the model comes from. Direct providers do not need
-it because provider and family are the same.
+The canonical names and the full provider slug cross-reference across harnesses
+are documented in `docs/HARNESS_TUNING.md` §"Provider slug cross-reference".
+Three divergences require aliases:
+
+| Canonical (pi) | Harness | Alias | Reason |
+|---|---|---|---|
+| `google` | llm | `gemini` | llm's plugin uses `gemini/` as the model prefix |
+| `google` | pi | `google` | explicit no-op for clarity |
+| `openai` | dirac | `openai-native` | dirac distinguishes native from gateway-routed |
+
+All other providers use the canonical name across all harnesses.
+
+### Model ID structure
+
+Model IDs follow a `<provider>/<native_model_id>` shape. The native model ID
+is whatever the provider uses internally — for gateways this often contains a
+slash (e.g. `anthropic/claude-sonnet-4.6` under openrouter), while direct
+providers use bare IDs (e.g. `claude-sonnet-4-6` under anthropic).
+
+Examples:
+
+- `openrouter/openrouter/free` — provider=openrouter, native model ID=`openrouter/free`
+- `openrouter/qwen/qwen3-coder:free` — provider=openrouter, native model ID=`qwen/qwen3-coder:free`
+- `groq/llama-3.3-70b-versatile` — provider=groq, native model ID=`llama-3.3-70b-versatile`
+- `mistral/mistral-large-latest` — provider=mistral, native model ID=`mistral-large-latest`
+- `groq/meta-llama/llama-4-maverick-17b-128e-instruct` — provider=groq, native model ID contains a slash but is NOT a family segment
+
+The "family" concept from earlier versions of this doc is an interpretation
+layer, not a stored field. For gateways, the first segment of the native ID
+happens to be the upstream provider name. For direct providers hosting
+third-party models (e.g. groq hosting meta-llama), the slash is just part of
+the model's namespace. The snorkel catalog stores `{Provider, ID}` as two flat
+fields and does not attempt to parse the family segment.
 
 The `openrouter/free` router is a meta-model: it dynamically selects from
 available free-tier models matching the request's requirements. The
@@ -413,7 +443,6 @@ the same reachability and escalation vocabulary:
 
 - machine-checked model acceptance without a lightweight probe
 - full end-to-end readiness from one shallow command
-- a typed provider catalog in code
 - resolved provider/model reporting for gateway routes
   (`RouteResolution.Requested*` is populated; `Resolved*` still awaits
   harness stdout parsing or another resolution source)
@@ -472,14 +501,26 @@ harness fleet:
 
 ```go
 type Provider struct {
-    Name      string
-    Kind      string
-    APIBase   string
-    KeyEnvs   []string
-    AuthKinds []string
-    Discovery []string
+    Key          string
+    Alias        string
+    Kind         Kind
+    APIBase      string
+    DefaultModel string
+    KeyEnv       string
+    Prefix       string
+    Harnesses    []string
+    Aliases      map[string]string
+    LLM          *LLMHints
+    ModelsPath   string
+    AuthStyle    string
+    FreeTier     string
 }
 ```
+
+This is the current code shape in `internal/provider/catalog.go`. The
+generated table in `internal/provider/catalog_generated.go` is built by
+`snorkel exhale` from `internal/provider/models.json` plus
+`internal/provider/providers.overlay`.
 
 Possible auth kinds:
 
@@ -495,15 +536,15 @@ Possible provider kinds:
 - `gateway`
   - example: `openrouter`, `vercel`
 
-Current catalog (`internal/provider/providers.config`):
+Current catalog (generated from `models.json` + `providers.overlay`):
 
-- `openrouter` (gateway)
 - `anthropic`
-- `openai`
-- `gemini`
-- `groq`
-- `mistral`
 - `deepseek`
+- `google` (alias: `gemini`)
+- `groq` (gateway-compatible OpenAI API surface)
+- `mistral`
+- `openai`
+- `openrouter` (gateway)
 - `xai`
 - `zai`
 
@@ -524,16 +565,27 @@ Possible discovery surfaces:
 ### Model
 
 ```go
-type ModelSpec struct {
-    Raw         string
-    Provider    string
-    Family      string
-    FreeTier    bool
-    ToolCapable bool
+type Model struct {
+    ID             string
+    Name           string
+    API            string
+    Provider       string
+    BaseURL        string
+    ContextWindow  int
+    MaxOutput      int
+    Reasoning      bool
+    InputImage     bool
+    CostInput      float64
+    CostOutput     float64
+    CostCacheRead  float64
+    CostCacheWrite float64
 }
 ```
 
-This is a planning shape, not current code.
+This is the current embedded model metadata shape. Lookups are keyed by
+provider plus native model ID: `LookupModel(provider, modelID)`. The
+model ID's internal slash structure is not parsed into a stored
+`Family` field.
 
 For gateway-aware routing, one more shape is now implemented in code:
 
@@ -646,9 +698,11 @@ What Rincon ships in code:
 
 - built-in harness names and invocations
 - embedded forge metadata
-- default provider assumptions
-- default community model
-- default endpoint catalog
+- generated provider/model catalog from `models.json`
+- provider overlay metadata for key env vars, default models, harness
+  support, aliases, auth style, and free-tier classification
+- default provider and model values for cataloged providers
+- default endpoint catalog derived from the generated provider table
 
 ### Layer 2: Repo config
 
@@ -835,6 +889,8 @@ A truthful route decision eventually wants to answer:
 - is there a compatible harness on this machine?
 - is that harness valid for this capability tier and tool set?
 - is the provider/auth/model chain good enough for this route?
+- is the model context window large enough for the capability prompt,
+  selected input, repo instructions, harness overhead, and output headroom?
 - if the route failed, was it `capacity`, `quota`, `auth`, `network`,
   or invocation shape?
 
@@ -910,12 +966,13 @@ The following planning conclusions fall directly out of this model.
 
 ### 1. Provider is first-class
 
-Rincon should not treat provider as an accidental property hidden inside
-args. It should become an explicit field where feasible.
+Rincon no longer treats provider only as an accidental property hidden
+inside args. It is an explicit CLI/config/reporting concept where the
+route can be resolved.
 
-This does not require a giant provider architecture immediately. It
-does require a small embedded provider catalog and a truthful way to say
-which provider a route intends to use.
+The current provider catalog is generated from pi's model registry via
+`snorkel inhale` / `snorkel exhale`, then merged with a small
+hand-maintained overlay for Rincon-specific fields.
 
 ### 2. Model is not just a string override
 
@@ -979,9 +1036,10 @@ in harness argv templates:
 - `{model}` — fully qualified: `openrouter/qwen/qwen3-coder:free`
 - `{provider_model}` — native ID (prefix stripped): `qwen/qwen3-coder:free`
 
-The `{provider_model}` token is used by `llm` and `dirac`, both multi-provider
-harnesses whose `Provider` field is a *default* (openrouter), not a declaration of
-which provider this run will actually use.
+The `{provider_model}` token is used by `llm`, `pi`, `pi-ask`,
+`pi-nav`, and `dirac`. These multi-provider harnesses have a default
+provider, but a qualified `model=` or explicit `provider=` can select a
+different provider for the run.
 
 When a user passes `model=deepseek/deepseek-v4-flash` through the `llm` harness,
 `NativeModelID("openrouter", "deepseek/deepseek-v4-flash")` previously checked only
@@ -991,18 +1049,24 @@ needs just `deepseek-v4-flash`.
 
 ### Current solution
 
-`NativeModelID` now strips **any** known provider prefix from the catalog, not just
-the harness's own. It tries the harness provider prefix first (preserving existing
-behavior for same-provider models), then falls back to all other catalog providers.
-This handles cross-provider routing: a `llm` harness with `Provider: "openrouter"`
-can now correctly resolve `deepseek/deepseek-v4-flash` to `deepseek-v4-flash`.
+`ResolveRoute` is the single authority for route resolution:
 
-`InferProvider` also parses a catalog provider from the effective model string.
-Token expansion and route resolution now use that inferred provider when present,
-falling back to the harness `Provider` only for unqualified models and defaults.
-For example, `model=deepseek/deepseek-v4-flash` through the `llm` harness now produces
+1. explicit `provider=` wins and is resolved by provider key or alias
+2. otherwise, a qualified model prefix is parsed with `InferProvider`
+3. otherwise, the harness default provider is used
+4. when no model is supplied, the resolved provider's catalog
+   `DefaultModel` fills it in
+
+`NativeModelID` then strips the resolved provider's catalog `Prefix`
+from the requested model. This means `model=deepseek/deepseek-v4-flash`
+through the `llm` harness resolves provider first, then produces
 `provider_model=deepseek-v4-flash`, `provider_slug=deepseek`, and
-`requested_provider: deepseek`.
+`requested_provider=deepseek`.
+
+If a caller explicitly sets `provider=openrouter
+model=deepseek/deepseek-v4-flash`, the explicit provider wins. The
+native ID remains `deepseek/deepseek-v4-flash`, which is the intended
+shape for a gateway route through OpenRouter.
 
 ## Open Questions
 
@@ -1011,7 +1075,8 @@ These remain unresolved and should be answered incrementally.
 1. How should Rincon represent provider overrides in `.rincon.toml`?
 2. Which harnesses support safe runtime provider introspection?
 3. Which providers support a cheap model-acceptance ACK/NACK probe?
-4. How much model metadata belongs in code versus reference docs?
+4. Which generated model fields need hand-authored interpretation in
+   docs or overlays?
 5. Should capability selection become explicitly provider-aware, or only
    readiness-aware at first?
 6. How should Rincon encode future harness support for `aider`: global
@@ -1030,10 +1095,11 @@ These remain unresolved and should be answered incrementally.
 ## Recommended Next Steps
 
 1. Keep the capability catalog as the primary truth for harness fit.
-2. Introduce a small embedded provider catalog in code.
-3. Make provider a first-class config/reporting concept for at least one
-   harness family.
-4. Use `llm` as the first spike for provider work:
+2. Keep `providers.overlay` small and limited to Rincon-specific fields
+   pi does not carry.
+3. Extend provider overrides to `.rincon.toml` only after the CLI route
+   behavior stays stable.
+4. Continue using `llm` as the provider-work spike:
    - support setup from a cold start
    - document plugin installation and key setup
    - make requested provider/model explicit

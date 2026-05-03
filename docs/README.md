@@ -36,6 +36,8 @@ Current working docs:
 - `REPOS.md` — repository targets per forge key
 - `RINCON_WALKTHRU.md` — end-to-end usage walkthrough
 - `DEPENDENCIES.md` — runtime and build-time dependency notes
+- `STATE.md` — `.rincon/` runtime state and tick lock behavior
+- `TOKEN_COSTS.md` — token usage and cost reporting capabilities per harness/provider
 
 ## Planning Docs
 
@@ -45,10 +47,19 @@ future shapes.
 
 Current planning anchors:
 
-- `planning/MVP.md` — remaining phased roadmap
-- `planning/VISION.md` — north-star product shape
-- `planning/PLAY_TESTING.md` — field-trial protocol for `rincon do`
+- `planning/VISION.md` — north-star product shape: decoupled forge-syncing
+  agent orchestration
+- `planning/MVP.md` — current MVP definition: one unattended repo loop
 - `planning/STAIRCASE.md` — active staircase and gap tracker for next work
+- `planning/RINCON_MD.md` — optional repo instructions, roadmap, or
+  Markdown queue role
+- `planning/CAPABILITIES.md` — capability decisions for the autonomous loop
+- `planning/READINESS_MODEL.md` — shared setup/readiness fact model beneath
+  status, diagnostics, reachability, tools, and capabilities
+- `planning/CONTEXT_BUDGET.md` — context-window probing and effective
+  context budgeting for capability routes
+- `planning/TOKEN_PREDICTION.md` — prediction/outcome-summary calibration
+  approaches for token demand
 
 ## Dissolve / Absorb
 

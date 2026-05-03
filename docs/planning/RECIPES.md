@@ -1,8 +1,10 @@
 # Rincon Recipes
 
-**Post-MVP.** Recipes are Layer 3 in the execution model (Layer 1: exec a
-harness in a worktree; Layer 2: pipeline with pre/post and artifacts; Layer 3:
-ship proven combinations). See `docs/planning/MVP.md` for current work.
+Status: parked.
+
+Recipes are a possible future packaging layer for proven capability +
+harness + prompt + pre/post combinations. They are not part of the new
+autonomous-loop MVP. See `MVP.md` and `STAIRCASE.md` for current work.
 
 ## Concept
 

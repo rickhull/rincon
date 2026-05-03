@@ -1,40 +1,39 @@
 package provider
 
-import "strings"
+import (
+  "maps"
+  "slices"
+  "strings"
+)
 
 // LLMPluginPackage returns the llm plugin package name needed for a provider.
-// Empty means Rincon does not currently model a plugin requirement.
 func LLMPluginPackage(provider string) string {
-  m, ok, err := Lookup(provider)
-  if err != nil || !ok || m.LLM == nil {
+  p, ok := Lookup(provider)
+  if !ok || p.LLM == nil {
     return ""
   }
-  return m.LLM.Plugin
+  return p.LLM.Plugin
 }
 
 // LLMKeyEnvMapping returns a map from the standard provider API key env var
-// to the env var name that the corresponding llm plugin reads. Only entries
-// where the names differ are included; providers where they match are omitted.
+// to the env var name that the corresponding llm plugin reads.
 func LLMKeyEnvMapping() map[string]string {
-  all, err := All()
-  if err != nil {
-    return nil
-  }
+  all := All()
   out := map[string]string{}
-  for _, m := range all {
-    if m.LLM == nil || m.LLM.KeyEnv == "" || m.KeyEnv == "" {
+  for _, p := range all {
+    if p.LLM == nil || p.LLM.KeyEnv == "" || p.KeyEnv == "" {
       continue
     }
-    if m.LLM.KeyEnv == m.KeyEnv {
+    if p.LLM.KeyEnv == p.KeyEnv {
       continue
     }
-    out[m.KeyEnv] = m.LLM.KeyEnv
+    out[p.KeyEnv] = p.LLM.KeyEnv
   }
   return out
 }
 
 // LLMKeyEnvForStandard returns the llm-specific env var name for a standard
-// provider key var. Returns empty if no mapping exists (names match or unknown).
+// provider key var.
 func LLMKeyEnvForStandard(standardVar string) string {
   return LLMKeyEnvMapping()[standardVar]
 }
@@ -42,208 +41,99 @@ func LLMKeyEnvForStandard(standardVar string) string {
 // LLMNeedsRefresh reports whether the llm plugin for a provider requires a
 // model cache refresh before models become visible to the llm CLI.
 func LLMNeedsRefresh(provider string) bool {
-  m, ok, err := Lookup(provider)
-  if err != nil || !ok || m.LLM == nil {
+  p, ok := Lookup(provider)
+  if !ok || p.LLM == nil {
     return false
   }
-  return m.LLM.NeedsRefresh
-}
-
-// qualifiedPrefixes returns the set of provider prefixes recognized as
-// already-qualified, derived from the catalog plus alias-derived prefixes.
-func qualifiedPrefixes() []string {
-  all, err := All()
-  if err != nil {
-    return nil
-  }
-  out := make([]string, 0, len(all)*2)
-  for _, m := range all {
-    if m.Prefix != "" {
-      out = append(out, m.Prefix)
-    }
-    if m.Alias != "" {
-      out = append(out, m.Alias+"/")
-    }
-  }
-  return out
+  return p.LLM.NeedsRefresh
 }
 
 // HasProviderPrefix reports whether s starts with a known provider prefix
 // followed by at least one character (e.g. "groq/llama-3.3-70b-versatile").
 func HasProviderPrefix(s string) bool {
-  for _, prefix := range qualifiedPrefixes() {
-    if strings.HasPrefix(s, prefix) {
-      rest := strings.TrimPrefix(s, prefix)
-      if rest != "" {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func hasQualifiedPrefix(model string) bool {
-  all, err := All()
-  if err != nil {
+  idx := strings.Index(s, "/")
+  if idx <= 0 {
     return false
   }
-  for _, m := range all {
-    if m.Prefix == "" {
-      continue
-    }
-    if !strings.HasPrefix(model, m.Prefix) {
-      continue
-    }
-    rest := strings.TrimPrefix(model, m.Prefix)
-    if rest == "" {
-      return false
-    }
-    // Gateway providers expose native model IDs that themselves start
-    // with the gateway prefix (e.g. openrouter/free). Treat only
-    // provider/family/model as already qualified for gateways so native
-    // router IDs still get catalog-qualified.
-    if m.Kind == KindGateway {
-      return strings.Contains(rest, "/")
-    }
-    return true
-  }
-  // Check alias-derived prefixes (e.g. "google/" for gemini).
-  for _, m := range all {
-    if m.Alias == "" {
-      continue
-    }
-    aliasPrefix := m.Alias + "/"
-    if strings.HasPrefix(model, aliasPrefix) {
-      rest := strings.TrimPrefix(model, aliasPrefix)
-      return rest != ""
-    }
+  prov := s[:idx]
+  if _, ok := Lookup(prov); ok {
+    return len(s) > idx+1
   }
   return false
 }
 
 // QualifyModel ensures a model ID is fully qualified with a provider prefix.
-// If the model is already fully qualified, it is returned as-is. Gateway
-// providers are special because native model IDs can also start with the
-// gateway prefix.
 func QualifyModel(prov, model string) string {
   model = strings.TrimSpace(model)
   if model == "" {
     return ""
   }
-  if hasQualifiedPrefix(model) {
+  if HasProviderPrefix(model) {
     return model
   }
-  m, ok, err := Lookup(prov)
-  if err != nil || !ok || m.Prefix == "" {
+  p, ok := Lookup(prov)
+  if !ok || p.Prefix == "" {
     return model
   }
-  return m.Prefix + model
+  return p.Prefix + model
 }
 
-// NativeModelID removes any known provider qualification from model,
-// returning the provider-native upstream model ID. It first tries the
-// harness provider's own prefix, then falls back to any catalog prefix,
-// so multi-provider harnesses (llm, dirac) can resolve cross-provider
-// models like "deepseek/deepseek-v4-flash" correctly.
+// NativeModelID removes the provider qualification prefix from model,
+// returning the provider-native upstream model ID.
 func NativeModelID(prov, model string) string {
   model = strings.TrimSpace(model)
   if model == "" {
     return ""
   }
-  if stripped := stripProviderPrefix(prov, model); stripped != "" {
-    return stripped
-  }
-  all, err := All()
-  if err != nil {
+  p, ok := Lookup(prov)
+  if !ok || p.Prefix == "" {
     return model
   }
-  for _, m := range all {
-    if m.Key == prov || m.Prefix == "" {
-      continue
-    }
-    if stripped := stripProviderPrefix(m.Key, model); stripped != "" {
-      return stripped
-    }
+  if !strings.HasPrefix(model, p.Prefix) {
+    return model
   }
-  return model
+  rest := strings.TrimPrefix(model, p.Prefix)
+  if rest == "" {
+    return model
+  }
+  return rest
 }
 
-// InferProvider returns the catalog provider key implied by a qualified model
-// string. It returns empty when model is unqualified or only matches a gateway
-// prefix without a provider-native family segment.
+// InferProvider returns the provider key implied by a qualified model string.
+// Splits on the first "/" and checks if it's a known provider.
 func InferProvider(model string) string {
   model = strings.TrimSpace(model)
   if model == "" {
     return ""
   }
-  all, err := All()
-  if err != nil {
+  idx := strings.Index(model, "/")
+  if idx <= 0 {
     return ""
   }
-  for _, m := range all {
-    if m.Prefix == "" {
-      continue
-    }
-    if stripped := stripProviderPrefix(m.Key, model); stripped != "" {
-      return m.Key
-    }
-  }
-  // Check alias-derived prefixes (e.g. "google/gemini-2.5-flash" → "gemini").
-  for _, m := range all {
-    if m.Alias == "" {
-      continue
-    }
-    aliasPrefix := m.Alias + "/"
-    if strings.HasPrefix(model, aliasPrefix) {
-      rest := strings.TrimPrefix(model, aliasPrefix)
-      if rest != "" {
-        return m.Key
-      }
-    }
+  prov := model[:idx]
+  if _, ok := Lookup(prov); ok {
+    return prov
   }
   return ""
 }
 
-// stripProviderPrefix strips the catalog provider prefix from model.
-// Returns empty string if the prefix doesn't match or the result would
-// be empty. Gateway providers require a family segment in the remainder
-// (e.g. "qwen/qwen3-coder:free" from "openrouter/qwen/qwen3-coder:free").
-func stripProviderPrefix(prov, model string) string {
-  m, ok, err := Lookup(prov)
-  if err != nil || !ok || m.Prefix == "" {
-    return ""
-  }
-  if !strings.HasPrefix(model, m.Prefix) {
-    return ""
-  }
-  rest := strings.TrimPrefix(model, m.Prefix)
-  if rest == "" {
-    return ""
-  }
-  if m.Kind == KindGateway && !strings.Contains(rest, "/") {
-    return ""
-  }
-  return rest
-}
-
-// HarnessSlug returns the harness-native provider id for a Rincon catalog
-// provider key, looking up the per-harness alias declared in the catalog.
-// Falls back to the catalog key (or the raw input) when no alias is
-// registered or the provider is unknown.
-//
-// Rincon's catalog keys (gemini, openai, groq, ...) are the canonical
-// reference; per-harness slug names live in `<provider>.aliases.<harness>`
-// in providers.config and are resolved here at run time.
+// HarnessSlug returns the harness-native provider id for a catalog provider
+// key, looking up the per-harness alias declared in the catalog.
 func HarnessSlug(harness, provider string) string {
-  m, ok, err := Lookup(provider)
-  if err != nil || !ok {
+  p, ok := Lookup(provider)
+  if !ok {
     return provider
   }
-  return m.AliasFor(harness)
+  return p.AliasFor(harness)
 }
 
 // DiracSlug is a back-compat thin wrapper around HarnessSlug for the
-// dirac harness. New code should call HarnessSlug directly.
+// dirac harness.
 func DiracSlug(provider string) string {
   return HarnessSlug("dirac", provider)
+}
+
+// AllProviderKeys returns all provider keys, sorted.
+func AllProviderKeys() []string {
+  return slices.Sorted(maps.Keys(providers))
 }

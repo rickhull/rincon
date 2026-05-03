@@ -9,7 +9,7 @@ func TestLLMPluginPackage(t *testing.T) {
   }{
     {"openrouter", "llm-openrouter"},
     {"groq", "llm-groq"},
-    {"gemini", "llm-gemini"},
+    {"google", "llm-gemini"},
     {"anthropic", "llm-anthropic"},
     {"mistral", "llm-mistral"},
     {"deepseek", "llm-deepseek"},
@@ -34,11 +34,10 @@ func TestHasProviderPrefix(t *testing.T) {
     {"llama-3.3-70b-versatile", false},
     {"groq/", false},
     {"", false},
-    {"gemini/gemini-2.5-flash", true},
+    {"google/gemini-2.5-flash", true},
     {"zai/glm-4.6", true},
     {"xai/grok-4-latest", true},
-    {"google/gemini-2.5-flash", true}, // alias-derived prefix
-    {"google/", false},                // alias prefix but no model
+    {"google/", false},
   }
   for _, tc := range cases {
     if got := HasProviderPrefix(tc.input); got != tc.want {
@@ -53,8 +52,6 @@ func TestQualifyModel(t *testing.T) {
     model    string
     want     string
   }{
-    {"openrouter", "openrouter/free", "openrouter/openrouter/free"},
-    {"openrouter", "openrouter/openrouter/free", "openrouter/openrouter/free"},
     {"openrouter", "qwen/qwen3-coder:free", "openrouter/qwen/qwen3-coder:free"},
     {"openrouter", "openrouter/qwen/qwen3-coder:free", "openrouter/qwen/qwen3-coder:free"},
     {"openrouter", "qwen3-coder:free", "openrouter/qwen3-coder:free"},
@@ -62,8 +59,8 @@ func TestQualifyModel(t *testing.T) {
     {"groq", "groq/llama-3.3-70b-versatile", "groq/llama-3.3-70b-versatile"},
     {"mistral", "mistral-large-latest", "mistral/mistral-large-latest"},
     {"mistral", "mistral/mistral-large-latest", "mistral/mistral-large-latest"},
-    {"gemini", "gemini-2.5-flash", "gemini/gemini-2.5-flash"},
-    {"gemini", "gemini/gemini-2.5-flash", "gemini/gemini-2.5-flash"},
+    {"google", "gemini-2.5-flash", "google/gemini-2.5-flash"},
+    {"google", "google/gemini-2.5-flash", "google/gemini-2.5-flash"},
     {"anthropic", "claude-sonnet-4-6", "anthropic/claude-sonnet-4-6"},
     {"deepseek", "deepseek-v4-flash", "deepseek/deepseek-v4-flash"},
     {"xai", "grok-4-latest", "xai/grok-4-latest"},
@@ -83,20 +80,12 @@ func TestNativeModelID(t *testing.T) {
     model    string
     want     string
   }{
-    {"openrouter", "openrouter/openrouter/free", "openrouter/free"},
     {"openrouter", "openrouter/qwen/qwen3-coder:free", "qwen/qwen3-coder:free"},
-    {"openrouter", "openrouter/free", "openrouter/free"},
-    {"openrouter", "qwen/qwen3-coder:free", "qwen/qwen3-coder:free"},
+    {"openrouter", "openrouter/anthropic/claude-sonnet-4-6", "anthropic/claude-sonnet-4-6"},
     {"groq", "groq/llama-3.3-70b-versatile", "llama-3.3-70b-versatile"},
     {"groq", "llama-3.3-70b-versatile", "llama-3.3-70b-versatile"},
     {"anthropic", "claude-sonnet-4-6", "claude-sonnet-4-6"},
-    // cross-provider: harness is openrouter, model carries a different prefix
-    {"openrouter", "deepseek/deepseek-v4-flash", "deepseek-v4-flash"},
-    {"openrouter", "groq/llama-3.3-70b-versatile", "llama-3.3-70b-versatile"},
-    {"openrouter", "anthropic/claude-sonnet-4-6", "claude-sonnet-4-6"},
-    {"openrouter", "mistral/mistral-large-latest", "mistral-large-latest"},
-    {"openrouter", "gemini/gemini-2.5-flash", "gemini-2.5-flash"},
-    {"openrouter", "xai/grok-4-latest", "grok-4-latest"},
+    {"openrouter", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-flash"},
   }
   for _, tc := range cases {
     if got := NativeModelID(tc.provider, tc.model); got != tc.want {
@@ -114,14 +103,12 @@ func TestInferProvider(t *testing.T) {
     {"groq/llama-3.3-70b-versatile", "groq"},
     {"anthropic/claude-sonnet-4-6", "anthropic"},
     {"mistral/mistral-large-latest", "mistral"},
-    {"gemini/gemini-2.5-flash", "gemini"},
+    {"google/gemini-2.5-flash", "google"},
     {"xai/grok-4-latest", "xai"},
     {"zai/glm-4.6", "zai"},
     {"openrouter/qwen/qwen3-coder:free", "openrouter"},
-    {"openrouter/free", ""},
     {"llama-3.3-70b-versatile", ""},
     {"unknown/some-model", ""},
-    {"google/gemini-2.5-flash", "gemini"}, // alias-derived prefix
     {"", ""},
   }
   for _, tc := range cases {

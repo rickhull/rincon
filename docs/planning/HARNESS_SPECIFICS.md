@@ -8,7 +8,6 @@ capability reporting.
 Companion docs:
 
 - `docs/HARNESS_TUNING.md` — current invocation catalog (wholesale override)
-- `docs/planning/HARNESS_TUNING.md` — open questions on that catalog
 - `docs/CAPABILITIES.md` — capability dispatch
 - `docs/AGENT_HARNESS.md` — generic runner contract
 - `docs/FREE_TIER.md` — provider/key landscape
@@ -16,8 +15,9 @@ Companion docs:
 ## Why This Is Parked
 
 The design below solves real problems, but it is too broad for the
-current phase. The immediate priority is to prove the Tier A loop and
-forge output, not to introduce a large harness-specific architecture.
+current staircase. The immediate priority is to prove the repo control
+plane and autonomous tick loop, not to introduce a large harness-specific
+architecture.
 
 Keep this doc as a reference for later if the generic runner and simple
 probes stop being enough.
@@ -452,7 +452,8 @@ accounting becomes real.
 
 Per-capability `inject_rincon_md` is parked. When it lands, it's an
 adapter-level concern (the adapter composes the prompt), not a
-runner-level one. Noted for the eventual MVP-4 work.
+runner-level one. Revisit during the repo control-plane and tick-loop
+work if instruction injection becomes hard to explain or debug.
 
 ## Non-goals
 
@@ -465,7 +466,8 @@ runner-level one. Noted for the eventual MVP-4 work.
   in keychains, etc.) is out of scope.
 - **No model-routing intelligence.** Rincon picks one (provider, model)
   from the triple at run time and exits if that fails. Multi-model
-  fallback within a single capability run is post-MVP-5.
+  fallback within a single capability run is deferred until the basic
+  autonomous loop is proven.
 
 ## Acceptance for "adapter layer landed"
 

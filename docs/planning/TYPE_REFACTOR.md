@@ -29,7 +29,7 @@ open-ended provider input.
 
 Promoted to `docs/ARCHITECTURE.md` "Typed Enums" section.
 
-### Phase 2: Registry-Backed Identifiers (post-MVP)
+### Phase 2: Registry-Backed Identifiers
 
 Type the values that are finite today because they come from metadata or a
 dispatch table:

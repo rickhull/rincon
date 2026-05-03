@@ -3,19 +3,27 @@ package main
 import (
   "encoding/json"
   "fmt"
+  "maps"
   "os"
   "os/exec"
+  "path/filepath"
+  "slices"
   "strings"
 
   "github.com/rickhull/rincon/internal/adapter"
   "github.com/rickhull/rincon/internal/auth"
+  "github.com/rickhull/rincon/internal/calibration"
   "github.com/rickhull/rincon/internal/capabilities"
   "github.com/rickhull/rincon/internal/cli"
   "github.com/rickhull/rincon/internal/config"
   "github.com/rickhull/rincon/internal/diagnostics"
   "github.com/rickhull/rincon/internal/forge"
   "github.com/rickhull/rincon/internal/harness"
+  "github.com/rickhull/rincon/internal/project"
   "github.com/rickhull/rincon/internal/provider"
+  "github.com/rickhull/rincon/internal/queue"
+  "github.com/rickhull/rincon/internal/readiness"
+  "github.com/rickhull/rincon/internal/state"
 )
 
 type actionHandler func(*cli.Config, *json.Encoder) int
@@ -29,6 +37,7 @@ var actionHandlers = map[cli.ActionName]actionHandler{
   cli.ActionEnableForge:   runEnableForge,
   cli.ActionDisableForge:  runDisableForge,
   cli.ActionDetectForge:   runDetectForge,
+  cli.ActionInit:          runInit,
   cli.ActionInitForge:     runInitForge,
   cli.ActionUpdateForge:   runUpdateForge,
   cli.ActionMintToken:     runMintToken,
@@ -55,6 +64,7 @@ var actionHandlers = map[cli.ActionName]actionHandler{
   cli.ActionListRepos:     runListRepos,
   cli.ActionRun:           runHarnessTask,
   cli.ActionRunCheck:      runHarnessCheck,
+  cli.ActionTick:          runTick,
   cli.ActionDo:            runDo,
   cli.ActionProviders:     runProviders,
   cli.ActionModels:        runModels,
@@ -99,6 +109,9 @@ func run(args []string) int {
     fmt.Fprintln(os.Stderr, err)
     return 1
   }
+  if err := applyProjectConfig(&cfg); err != nil {
+    return fail(err)
+  }
   if !cli.IsWord(string(action)) {
     fmt.Fprintf(os.Stderr, "rincon: %s: action=%s\n", cli.FatalBadArg, action)
     return 1
@@ -123,7 +136,7 @@ func shouldResolveForgeDefaults(action cli.ActionName) bool {
   case cli.ActionCreate, cli.ActionComment, cli.ActionRead, cli.ActionList, cli.ActionSelect,
     cli.ActionUpdate, cli.ActionLabel, cli.ActionCreateLabel, cli.ActionClose, cli.ActionReopen,
     cli.ActionVerifyAuth, cli.ActionVerifyGit, cli.ActionVerifyRepo,
-    cli.ActionVerifyLabel, cli.ActionVerifyAll, cli.ActionListRepos:
+    cli.ActionVerifyLabel, cli.ActionVerifyAll, cli.ActionListRepos, cli.ActionTick:
     return true
   default:
     return false
@@ -144,9 +157,125 @@ func fail(err error) int {
   return 1
 }
 
+func applyProjectConfig(cfg *cli.Config) error {
+  p, err := project.Discover(".")
+  if err != nil {
+    return cli.FatalBadArg.With(fmt.Sprintf("discovering project: %v", err))
+  }
+  cfg.ProjectRoot = p.Root
+  cfg.ConfigPath = p.ConfigPath
+  cfg.ConfigFound = p.ConfigFound
+  cfg.GitRoot = p.GitRoot
+  if cfg.RepoPath == "" && p.Root != "" {
+    cfg.RepoPath = p.Root
+  }
+  if !p.ConfigFound {
+    return nil
+  }
+
+  rc, err := config.Read(p.ConfigPath)
+  if err != nil {
+    return cli.FatalBadArg.With(fmt.Sprintf("reading %s: %v", p.ConfigPath, err))
+  }
+  return applyConfigDefaults(cfg, rc, p.Root)
+}
+
+func applyConfigDefaults(cfg *cli.Config, rc *config.RinconConfig, root string) error {
+  defaults := cli.DefaultConfig()
+  if rc.Forge != nil {
+    if cfg.Forge == "" && rc.Forge.Forge != "" {
+      cfg.Forge = cli.ForgeKey(rc.Forge.Forge)
+    }
+    if cfg.Repo == "" && rc.Forge.Repo != "" {
+      cfg.Repo = rc.Forge.Repo
+    }
+    if cfg.Host == "" && rc.Forge.Hostname != "" {
+      cfg.Host = rc.Forge.Hostname
+    }
+    if cfg.CLI == "" && rc.Forge.CLI != "" {
+      cfg.CLI = cli.CLIName(rc.Forge.CLI)
+    }
+    if cfg.Label == defaults.Label && rc.Forge.Label != "" {
+      cfg.Label = rc.Forge.Label
+    }
+  }
+
+  if rc.Agent != nil {
+    if cfg.Harness == "" && rc.Agent.Harness != "" {
+      cfg.Harness = rc.Agent.Harness
+    }
+    if cfg.Provider == "" && rc.Agent.Provider != "" {
+      cfg.Provider = rc.Agent.Provider
+    }
+    if cfg.Model == "" && rc.Agent.Model != "" {
+      cfg.Model = rc.Agent.Model
+    }
+    if cfg.Mode == defaults.Mode && rc.Agent.Mode != "" {
+      mode, err := cli.ParseRunMode(rc.Agent.Mode)
+      if err != nil {
+        return err
+      }
+      cfg.Mode = mode
+    }
+    if cfg.OutcomeDir == defaults.OutcomeDir && rc.Agent.OutcomeDir != "" {
+      cfg.OutcomeDir = projectPath(root, rc.Agent.OutcomeDir)
+    }
+    if cfg.Timeout == defaults.Timeout && rc.Agent.TimeoutSeconds > 0 {
+      cfg.Timeout = rc.Agent.TimeoutSeconds
+    }
+  }
+
+  if rc.Queue != nil {
+    if cfg.QueueSelector == "" && rc.Queue.Selector != "" {
+      cfg.QueueSelector = rc.Queue.Selector
+    }
+    if cfg.Label == defaults.Label && rc.Queue.Label != "" {
+      cfg.Label = rc.Queue.Label
+    }
+    if cfg.State == defaults.State && rc.Queue.State != "" {
+      state, err := cli.ParseStateKind(rc.Queue.State)
+      if err != nil {
+        return err
+      }
+      cfg.State = state
+    }
+    if cfg.Limit == defaults.Limit && rc.Queue.Limit > 0 {
+      cfg.Limit = rc.Queue.Limit
+    }
+  }
+
+  if rc.State != nil {
+    if cfg.OutcomeDir == defaults.OutcomeDir && rc.State.OutcomeDir != "" {
+      cfg.OutcomeDir = projectPath(root, rc.State.OutcomeDir)
+    }
+  }
+  return nil
+}
+
+func projectPath(root, path string) string {
+  if path == "" || filepath.IsAbs(path) || root == "" {
+    return path
+  }
+  return filepath.Join(root, path)
+}
+
 func runTools(_ *cli.Config, _ *json.Encoder) int {
-  diagnostics.PrintTools(os.Stdout)
+  printTools(os.Stdout, readiness.ProbeTools(readiness.ToolNames), "not found")
   return 0
+}
+
+func printTools(w *os.File, tools map[string]readiness.ToolStatus, missingText string) {
+  for _, name := range readiness.ToolNames {
+    printTool(w, tools[name], missingText)
+  }
+}
+
+func printTool(w *os.File, tool readiness.ToolStatus, missingText string) {
+  if tool.Available {
+    fmt.Fprintf(w, "%s: %s\n", tool.Name, tool.Path)
+  } else {
+    fmt.Fprintf(w, "%s: %s\n", tool.Name, missingText)
+  }
 }
 
 // runStatus prints a one-screen readiness summary: harnesses on PATH,
@@ -157,11 +286,14 @@ func runTools(_ *cli.Config, _ *json.Encoder) int {
 // existing probe functions so a new operator can answer "am I set up?"
 // without correlating four other actions.
 func runStatus(cfg *cli.Config, _ *json.Encoder) int {
+  snap := readiness.Local(cfg)
+
   fmt.Fprintln(os.Stdout, "Rincon Status")
   fmt.Fprintln(os.Stdout)
 
-  hStatus := capabilities.Probe()
-  hOK, hMiss := splitHarnesses(hStatus)
+  printProjectStatus(os.Stdout, snap.Project)
+
+  hOK, hMiss := snap.HarnessCounts()
   fmt.Fprintf(os.Stdout, "[harnesses]    %d/%d on PATH",
     len(hOK), len(capabilities.HarnessNames))
   if len(hMiss) > 0 {
@@ -169,15 +301,7 @@ func runStatus(cfg *cli.Config, _ *json.Encoder) int {
   }
   fmt.Fprintln(os.Stdout)
 
-  keys := capabilities.ProbeKeys()
-  var keyOK, keyMiss []string
-  for _, name := range capabilities.ProviderKeys {
-    if keys[name].Present {
-      keyOK = append(keyOK, name)
-    } else {
-      keyMiss = append(keyMiss, name)
-    }
-  }
+  keyOK, keyMiss := snap.ProviderKeyCounts()
   fmt.Fprintf(os.Stdout, "[provider keys] %d/%d set",
     len(keyOK), len(capabilities.ProviderKeys))
   if len(keyMiss) > 0 {
@@ -185,10 +309,10 @@ func runStatus(cfg *cli.Config, _ *json.Encoder) int {
   }
   fmt.Fprintln(os.Stdout)
 
-  printForgeStatus(os.Stdout)
+  printForgeStatus(os.Stdout, cfg)
 
   fmt.Fprintln(os.Stdout, "[capabilities]")
-  printCapabilitySummary(os.Stdout, hStatus)
+  printCapabilitySummary(os.Stdout, snap)
 
   if cfg.Verbose {
     fmt.Fprintln(os.Stdout)
@@ -203,76 +327,58 @@ func runStatus(cfg *cli.Config, _ *json.Encoder) int {
   return 0
 }
 
-func splitHarnesses(status map[string]capabilities.HarnessStatus) (ok, miss []string) {
-  for _, name := range capabilities.HarnessNames {
-    if s := status[name]; s.Available {
-      ok = append(ok, name)
-    } else {
-      miss = append(miss, name)
-    }
+func printProjectStatus(w *os.File, project readiness.ProjectStatus) {
+  if project.Root == "" {
+    fmt.Fprintln(w, "[project]      not discovered")
+    return
   }
-  return ok, miss
+  if project.ConfigFound {
+    fmt.Fprintf(w, "[project]      %s (config: %s)\n", project.Root, project.ConfigPath)
+    return
+  }
+  if project.GitRoot != "" {
+    fmt.Fprintf(w, "[project]      %s (missing: %s)\n", project.Root, config.Filename)
+    return
+  }
+  fmt.Fprintf(w, "[project]      %s (no git root, missing: %s)\n", project.Root, config.Filename)
 }
 
-func printForgeStatus(w *os.File) {
-  rc, err := config.Read(config.Filename)
-  if err != nil || rc == nil || rc.Forge == nil || rc.Forge.Forge == "" {
+func printForgeStatus(w *os.File, cfg *cli.Config) {
+  if cfg.Forge == "" && cfg.Repo == "" && cfg.Host == "" && cfg.CLI == "" {
     fmt.Fprintln(w, "[forge]        not configured (run: rincon init_forge)")
     return
   }
-  f := rc.Forge
-  parts := []string{f.Forge}
-  if f.Repo != "" {
-    parts = append(parts, "repo="+f.Repo)
+  parts := []string{}
+  if cfg.Forge != "" {
+    parts = append(parts, cfg.Forge.String())
   }
-  if f.Hostname != "" {
-    parts = append(parts, "host="+f.Hostname)
+  if cfg.Repo != "" {
+    parts = append(parts, "repo="+cfg.Repo)
   }
-  if f.CLI != "" {
-    parts = append(parts, "cli="+f.CLI)
+  if cfg.Host != "" {
+    parts = append(parts, "host="+cfg.Host)
+  }
+  if cfg.CLI != "" {
+    parts = append(parts, "cli="+cfg.CLI.String())
   }
   fmt.Fprintf(w, "[forge]        %s\n", strings.Join(parts, " "))
 }
 
-func printCapabilitySummary(w *os.File, status map[string]capabilities.HarnessStatus) {
-  type tierCount struct {
-    runnable, noHarness, planned, broken int
-  }
-  counts := map[capabilities.Tier]*tierCount{
-    capabilities.TierA: {},
-    capabilities.TierB: {},
-    capabilities.TierC: {},
-  }
-  for _, e := range capabilities.Catalog {
-    c := counts[e.Tier]
-    if c == nil {
-      continue
-    }
-    switch capabilities.ExecutionStateOf(e, status) {
-    case capabilities.StateRunnable:
-      c.runnable++
-    case capabilities.StateNoHarness:
-      c.noHarness++
-    case capabilities.StatePlanned:
-      c.planned++
-    case capabilities.StateBroken:
-      c.broken++
-    }
-  }
+func printCapabilitySummary(w *os.File, snap readiness.Snapshot) {
   for _, t := range []capabilities.Tier{capabilities.TierA, capabilities.TierB, capabilities.TierC} {
-    c := counts[t]
+    c := snap.CapabilityByTier[t]
     var bits []string
-    if c.runnable > 0 {
-      bits = append(bits, fmt.Sprintf("%d runnable", c.runnable))
+    if c.Runnable > 0 {
+      bits = append(bits, fmt.Sprintf("%d runnable", c.Runnable))
     }
-    if c.noHarness > 0 {
-      bits = append(bits, fmt.Sprintf("%d no_harness", c.noHarness))
+    if c.NoHarness > 0 {
+      bits = append(bits, fmt.Sprintf("%d no_harness", c.NoHarness))
     }
-    if c.planned > 0 {
-      bits = append(bits, fmt.Sprintf("%d planned", c.planned))
+    if c.Planned > 0 {
+      bits = append(bits, fmt.Sprintf("%d planned", c.Planned))
     }
-    if c.broken > 0 {
-      bits = append(bits, fmt.Sprintf("%d broken", c.broken))
+    if c.Broken > 0 {
+      bits = append(bits, fmt.Sprintf("%d broken", c.Broken))
     }
     if len(bits) == 0 {
       bits = []string{"none"}
@@ -376,6 +482,111 @@ func runDetectForge(_ *cli.Config, _ *json.Encoder) int {
   return 0
 }
 
+func runInit(_ *cli.Config, _ *json.Encoder) int {
+  root := "."
+  p, err := project.Discover(".")
+  if err != nil {
+    return fail(err)
+  }
+  if p.GitRoot != "" {
+    root = p.GitRoot
+  } else if p.Root != "" {
+    root = p.Root
+  }
+
+  cfgPath := filepath.Join(root, config.Filename)
+  if fileExists(cfgPath) {
+    fmt.Fprintf(os.Stdout, "exists %s\n", cfgPath)
+  } else {
+    var forgeCfg *config.ForgeConfig
+    if candidates, err := diagnostics.DetectForge(); err == nil && len(candidates) > 0 {
+      sel := diagnostics.SelectForge(candidates)
+      forgeCfg = &config.ForgeConfig{
+        Forge: string(sel.Forge.Key),
+        Repo:  sel.Repo,
+      }
+    }
+    if err := os.WriteFile(cfgPath, []byte(initialConfigTOML(forgeCfg)), 0644); err != nil {
+      return fail(err)
+    }
+    fmt.Fprintf(os.Stdout, "created %s\n", cfgPath)
+  }
+
+  rinconDir := filepath.Join(root, ".rincon")
+  outcomesDir := filepath.Join(rinconDir, "outcomes")
+  if err := os.MkdirAll(outcomesDir, 0755); err != nil {
+    return fail(err)
+  }
+  fmt.Fprintf(os.Stdout, "ensured %s\n", outcomesDir)
+
+  instructionsPath := filepath.Join(root, "RINCON.md")
+  if fileExists(instructionsPath) {
+    fmt.Fprintf(os.Stdout, "exists %s\n", instructionsPath)
+  } else {
+    if err := os.WriteFile(instructionsPath, []byte(defaultRinconMD()), 0644); err != nil {
+      return fail(err)
+    }
+    fmt.Fprintf(os.Stdout, "created %s\n", instructionsPath)
+  }
+  return 0
+}
+
+func fileExists(path string) bool {
+  info, err := os.Stat(path)
+  return err == nil && !info.IsDir()
+}
+
+func defaultRinconMD() string {
+  return `# Rincon Instructions
+
+## Project Context
+
+Describe what this repository does and what an agent should know before
+changing it.
+
+## Workflow
+
+Describe how Rincon should interpret labeled issues, roadmap items, or
+scheduled capabilities.
+
+## Validation
+
+List test, lint, build, or manual verification commands.
+
+## Guardrails
+
+Describe files, subsystems, or changes that need human review first.
+
+## Reporting
+
+Describe what useful issue comments, PR bodies, and summaries should include.
+`
+}
+
+func initialConfigTOML(forgeCfg *config.ForgeConfig) string {
+  var b strings.Builder
+  if forgeCfg != nil {
+    b.WriteString("[forge]\n")
+    fmt.Fprintf(&b, "forge = %q\n", forgeCfg.Forge)
+    fmt.Fprintf(&b, "repo = %q\n\n", forgeCfg.Repo)
+  }
+  b.WriteString(`[agent]
+instructions = "RINCON.md"
+outcome_dir = ".rincon/outcomes"
+
+[queue]
+selector = "oldest-labeled"
+state = "open"
+limit = 20
+label = "rincon"
+
+[state]
+dir = ".rincon"
+outcome_dir = ".rincon/outcomes"
+`)
+  return b.String()
+}
+
 func runInitForge(_ *cli.Config, _ *json.Encoder) int {
   candidates, err := diagnostics.DetectForge()
   if err != nil {
@@ -463,8 +674,20 @@ func runDiagnostics(cfg *cli.Config, _ *json.Encoder) int {
   return 0
 }
 
-func runCapabilities(_ *cli.Config, _ *json.Encoder) int {
-  capabilities.PrintReport(os.Stdout, capabilities.Probe())
+func runCapabilities(cfg *cli.Config, _ *json.Encoder) int {
+  status := capabilities.Probe()
+
+  // If a capability pattern is provided, show detailed info for matching capabilities.
+  if cfg.CapabilityPattern != "" {
+    if !capabilities.DetailFormat(os.Stdout, cfg.CapabilityPattern, status) {
+      fmt.Fprintf(os.Stderr, "rincon: no capabilities match pattern: %s\n", cfg.CapabilityPattern)
+      return 1
+    }
+    return 0
+  }
+
+  // Otherwise, show the full capabilities report.
+  capabilities.PrintReport(os.Stdout, status)
   return 0
 }
 
@@ -691,6 +914,191 @@ func runReachability(cfg *cli.Config, enc *json.Encoder) int {
   return 0
 }
 
+func runTick(cfg *cli.Config, _ *json.Encoder) int {
+  if cfg.DryRun == 1 {
+    item, err := queue.SelectNext(cfg)
+    if err != nil {
+      return fail(err)
+    }
+    if item == nil {
+      fmt.Fprintln(os.Stdout, "tick: no work item selected")
+      return 0
+    }
+    printTickSelection(item)
+    return 0
+  }
+
+  unlock, err := state.TryLock(cfg.ProjectRoot)
+  if err != nil {
+    return fail(err)
+  }
+  defer unlock()
+
+  item, err := queue.SelectNext(cfg)
+  if err != nil {
+    return fail(err)
+  }
+  if item == nil {
+    fmt.Fprintln(os.Stdout, "tick: no work item selected")
+    if err := state.Record(cfg.ProjectRoot, state.TickRecord{
+      Status: "no_work",
+    }); err != nil {
+      return fail(err)
+    }
+    return 0
+  }
+
+  runCfg := *cfg
+  runCfg.Capability = item.Capability
+  runCfg.Artifact = item.Artifact
+  runCfg.ID = item.ID
+  runCfg.WorkItemID = item.Source + ":" + item.ID
+  if runCfg.OutcomeDir == "" {
+    runCfg.OutcomeDir = filepath.Join(runCfg.ProjectRoot, ".rincon", "outcomes")
+  }
+  fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s\n", runCfg.Capability, runCfg.Artifact, runCfg.ID)
+  pred := buildTickPrediction(&runCfg)
+  if pred != nil {
+    fmt.Fprintf(os.Stdout, "tick: prediction %d tokens (%s, %s, n=%d)\n",
+      pred.Value, pred.Confidence, pred.ContextRequired, pred.SampleCount)
+  }
+  outcome, err := harness.RunDoCalibrated(&runCfg, os.Stdout, pred)
+  if outcome != nil && outcome.OutcomeSummary != nil {
+    appendCalibrationSample(&runCfg, outcome)
+  }
+  status := "success"
+  if err != nil {
+    status = "error"
+  }
+  recordErr := state.Record(runCfg.ProjectRoot, state.TickRecord{
+    Status:     status,
+    Source:     item.Source,
+    Capability: item.Capability,
+    Artifact:   item.Artifact.String(),
+    ID:         item.ID,
+    URL:        item.URL,
+    Title:      item.Title,
+    Error:      errorString(err),
+  })
+  if err != nil {
+    return fail(err)
+  }
+  if recordErr != nil {
+    return fail(recordErr)
+  }
+  return 0
+}
+
+// buildTickPrediction loads calibration state and returns a prediction
+// for the selected capability, falling back to the heuristic prior when
+// no local samples exist. Returns nil if the capability is unknown.
+func buildTickPrediction(cfg *cli.Config) *calibration.Prediction {
+  entry, ok := capabilities.FindEntry(cfg.Capability)
+  if !ok {
+    return nil
+  }
+  prior := calibration.PriorTokens(entry)
+  store, err := calibration.LoadStore(cfg.ProjectRoot)
+  if err != nil {
+    fmt.Fprintf(os.Stderr, "rincon: calibration load: %v\n", err)
+    p := calibration.Prediction{
+      Metric: "total_tokens", Value: prior,
+      Confidence: calibration.ConfidencePrior, Source: "prior",
+      ContextRequired: calibration.HardBandLabel(prior),
+    }
+    enrichPredictionFromCatalog(&p, cfg, entry)
+    return &p
+  }
+  key := calibration.BucketKey(cfg.Capability, cfg.Harness, string(entry.Input), p90BandKey(prior))
+  pred := store.Predict(key, prior)
+  enrichPredictionFromCatalog(&pred, cfg, entry)
+  return &pred
+}
+
+func enrichPredictionFromCatalog(pred *calibration.Prediction, cfg *cli.Config, entry capabilities.Entry) {
+  if pred == nil || cfg == nil {
+    return
+  }
+  preferred := cfg.Harness
+  if preferred == "" {
+    status := capabilities.Probe()
+    _, _, preferred = capabilities.ResolveEntry(entry, status)
+  }
+  if preferred == "" {
+    return
+  }
+  repoPath := cfg.RepoPath
+  if repoPath == "" {
+    repoPath = cfg.ProjectRoot
+  }
+  if repoPath == "" {
+    repoPath, _ = os.Getwd()
+  }
+  hc, err := harness.ResolveHarness(preferred, repoPath)
+  if err != nil {
+    return
+  }
+  route := harness.ResolveRoute(hc, cfg)
+  if route.RequestedProvider == "" || route.NativeModelID() == "" {
+    return
+  }
+  cm, ok := provider.LookupModel(route.RequestedProvider, route.NativeModelID())
+  if !ok {
+    return
+  }
+  pred.ContextWindow = cm.ContextWindow
+  if cm.CostInput > 0 || cm.CostOutput > 0 {
+    pred.EstimatedUSD = calibration.EstimateUSD(pred.Value, cm.CostInput, cm.CostOutput)
+  }
+}
+
+// p90BandKey gives the bucket a coarse scope-band tag so two runs of the
+// same capability at very different sizes don't pool. Uses the prior's
+// own band — input-size bands beyond that are a future refinement.
+func p90BandKey(prior int) string {
+  return calibration.HardBandLabel(prior)
+}
+
+func appendCalibrationSample(cfg *cli.Config, outcome *harness.Outcome) {
+  if outcome.OutcomeSummary == nil || outcome.OutcomeSummary.Observed <= 0 {
+    return
+  }
+  entry, ok := capabilities.FindEntry(outcome.Capability)
+  if !ok {
+    return
+  }
+  prior := calibration.PriorTokens(entry)
+  key := calibration.BucketKey(outcome.Capability, outcome.Harness, string(outcome.InputKind), p90BandKey(prior))
+  store, err := calibration.LoadStore(cfg.ProjectRoot)
+  if err != nil {
+    fmt.Fprintf(os.Stderr, "rincon: calibration load: %v\n", err)
+    return
+  }
+  store.Append(key, outcome.OutcomeSummary.Observed)
+  if err := store.Save(cfg.ProjectRoot); err != nil {
+    fmt.Fprintf(os.Stderr, "rincon: calibration save: %v\n", err)
+  }
+}
+
+func printTickSelection(item *queue.WorkItem) {
+  fmt.Fprintln(os.Stdout, "tick: selected work item")
+  fmt.Fprintf(os.Stdout, "  source:     %s\n", item.Source)
+  fmt.Fprintf(os.Stdout, "  capability: %s\n", item.Capability)
+  fmt.Fprintf(os.Stdout, "  artifact:   %s\n", item.Artifact)
+  fmt.Fprintf(os.Stdout, "  id:         %s\n", item.ID)
+  if item.URL != "" {
+    fmt.Fprintf(os.Stdout, "  url:        %s\n", item.URL)
+  }
+  fmt.Fprintf(os.Stdout, "  title:      %s\n", item.Title)
+}
+
+func errorString(err error) string {
+  if err == nil {
+    return ""
+  }
+  return err.Error()
+}
+
 func runListRepos(cfg *cli.Config, enc *json.Encoder) int {
   repos, err := getAdapter(cfg).ListRepos()
   if err != nil {
@@ -722,26 +1130,22 @@ func runDo(cfg *cli.Config, _ *json.Encoder) int {
 }
 
 func runProviders(cfg *cli.Config, _ *json.Encoder) int {
-  items, err := provider.All()
-  if err != nil {
-    return fail(err)
-  }
+  items := provider.All()
   if cfg.Filter != "" {
-    var filtered []provider.Metadata
-    for _, item := range items {
-      if string(item.Kind) == cfg.Filter || item.Key == cfg.Filter {
-        filtered = append(filtered, item)
+    if p, ok := provider.ResolveKey(cfg.Filter); ok {
+      items = []provider.Provider{p}
+    } else {
+      var filtered []provider.Provider
+      for _, item := range items {
+        if string(item.Kind) == cfg.Filter {
+          filtered = append(filtered, item)
+        }
       }
+      items = filtered
     }
-    items = filtered
   }
   if len(items) == 1 {
-    item := items[0]
-    fmt.Fprintf(os.Stdout, "%s.kind=%s\n", item.Key, item.Kind)
-    fmt.Fprintf(os.Stdout, "%s.api_base=%s\n", item.Key, item.APIBase)
-    if item.DefaultModel != "" {
-      fmt.Fprintf(os.Stdout, "%s.default_model=%s\n", item.Key, item.DefaultModel)
-    }
+    printProviderDetail(items[0])
     return 0
   }
   for _, item := range items {
@@ -754,83 +1158,98 @@ func runProviders(cfg *cli.Config, _ *json.Encoder) int {
   return 0
 }
 
+func printProviderDetail(item provider.Provider) {
+  fmt.Fprintf(os.Stdout, "%s.kind=%s\n", item.Key, item.Kind)
+  if item.Alias != "" {
+    fmt.Fprintf(os.Stdout, "%s.alias=%s\n", item.Key, item.Alias)
+  }
+  fmt.Fprintf(os.Stdout, "%s.api_base=%s\n", item.Key, item.APIBase)
+  if item.DefaultModel != "" {
+    fmt.Fprintf(os.Stdout, "%s.default_model=%s\n", item.Key, item.DefaultModel)
+  }
+  if item.KeyEnv != "" {
+    fmt.Fprintf(os.Stdout, "%s.key_env=%s\n", item.Key, item.KeyEnv)
+  }
+  if item.Prefix != "" {
+    fmt.Fprintf(os.Stdout, "%s.prefix=%s\n", item.Key, item.Prefix)
+  }
+  if len(item.Harnesses) > 0 {
+    fmt.Fprintf(os.Stdout, "%s.harnesses=%s\n", item.Key, strings.Join(item.Harnesses, ","))
+  }
+  if len(item.Aliases) > 0 {
+    for _, k := range slices.Sorted(maps.Keys(item.Aliases)) {
+      fmt.Fprintf(os.Stdout, "%s.aliases.%s=%s\n", item.Key, k, item.Aliases[k])
+    }
+  }
+  if item.LLM != nil {
+    if item.LLM.Plugin != "" {
+      fmt.Fprintf(os.Stdout, "%s.llm.plugin=%s\n", item.Key, item.LLM.Plugin)
+    }
+    if item.LLM.KeyEnv != "" {
+      fmt.Fprintf(os.Stdout, "%s.llm.key_env=%s\n", item.Key, item.LLM.KeyEnv)
+    }
+    if item.LLM.NeedsRefresh {
+      fmt.Fprintf(os.Stdout, "%s.llm.needs_refresh=true\n", item.Key)
+    }
+  }
+  if item.ModelsPath != "" {
+    fmt.Fprintf(os.Stdout, "%s.models_path=%s\n", item.Key, item.ModelsPath)
+  }
+  if item.AuthStyle != "" {
+    fmt.Fprintf(os.Stdout, "%s.auth_style=%s\n", item.Key, item.AuthStyle)
+  }
+  if item.FreeTier != "" {
+    fmt.Fprintf(os.Stdout, "%s.free_tier=%s\n", item.Key, item.FreeTier)
+  }
+}
+
 func runModels(cfg *cli.Config, _ *json.Encoder) int {
   if cfg.Filter != "" {
-    meta, ok, err := provider.Lookup(cfg.Filter)
-    if err != nil {
-      return fail(err)
-    }
+    meta, ok := provider.ResolveKey(cfg.Filter)
     if !ok {
       fmt.Fprintf(os.Stderr, "rincon: unknown provider: %s\n", cfg.Filter)
       return 1
     }
-    cache, err := provider.ReadCache(cfg.Filter)
-    if err != nil {
-      return fail(err)
-    }
-    if cache == nil {
-      fmt.Fprintf(os.Stderr, "rincon: no cache for %s; run: rincon models refresh filter=%s\n", cfg.Filter, cfg.Filter)
-      return 1
-    }
-    models := cache.Models
-    if cfg.Omit != "none" {
-      models = provider.FilterDefault(&provider.ModelCache{
-        Provider: cache.Provider, Models: models, Raw: cache.Raw,
-      })
-    }
-    if cfg.Free == 1 {
-      models = provider.FilterFreeModels(meta, models)
-    }
-    models = provider.FilterByFamily(cfg.Family, models)
-    models = provider.FilterByMatch(cfg.Match, models)
-    for _, m := range models {
+    for _, m := range filteredProviderModels(meta, cfg) {
       fmt.Fprintln(os.Stdout, m.ID)
     }
     return 0
   }
-  keys, err := provider.CachedProviders()
-  if err != nil {
-    return fail(err)
-  }
-  if len(keys) == 0 {
-    fmt.Fprintln(os.Stderr, "rincon: no cached models; run: rincon models refresh")
-    return 1
-  }
-  for _, k := range keys {
-    cache, err := provider.ReadCache(k)
-    if err != nil || cache == nil {
-      continue
-    }
-    models := cache.Models
+  for _, meta := range provider.All() {
     label := "models"
-    if cfg.Omit != "none" {
-      models = provider.FilterDefault(&provider.ModelCache{
-        Provider: cache.Provider, Models: models, Raw: cache.Raw,
-      })
-    }
     if cfg.Free == 1 {
-      meta, _, _ := provider.Lookup(k)
-      models = provider.FilterFreeModels(meta, models)
       label = "free"
     }
-    models = provider.FilterByFamily(cfg.Family, models)
-    models = provider.FilterByMatch(cfg.Match, models)
+    models := filteredProviderModels(meta, cfg)
     count := len(models)
-    fmt.Fprintf(os.Stdout, "%s: %d %s (fetched %s)\n",
-      k, count, label, cache.FetchedAt.Format("2006-01-02 15:04Z"))
+    fmt.Fprintf(os.Stdout, "%s: %d %s\n", meta.Key, count, label)
   }
   return 0
+}
+
+func filteredProviderModels(meta provider.Provider, cfg *cli.Config) []provider.Model {
+  models := provider.AllModels(meta.Key)
+  if cfg.Omit != "none" {
+    models = provider.FilterModelsDefault(models)
+  }
+  if cfg.Free == 1 {
+    models = provider.FilterModelsFree(meta, models)
+  }
+  models = provider.FilterModelsByFamily(cfg.Family, models)
+  return provider.FilterModelsByMatch(cfg.Match, models)
 }
 
 func runModelsRefresh(cfg *cli.Config, _ *json.Encoder) int {
   keys := []string{}
   if cfg.Filter != "" {
-    keys = []string{cfg.Filter}
-  } else {
-    all, err := provider.All()
-    if err != nil {
-      return fail(err)
+    meta, ok := provider.ResolveKey(cfg.Filter)
+    if !ok {
+      fmt.Fprintf(os.Stderr, "rincon: unknown provider: %s\n", cfg.Filter)
+      return 1
     }
+    keys = []string{meta.Key}
+  } else {
+    all := provider.All()
     for _, m := range all {
       keys = append(keys, m.Key)
     }

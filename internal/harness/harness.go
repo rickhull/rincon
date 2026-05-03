@@ -9,15 +9,17 @@ import (
   "os"
   "os/exec"
   "path/filepath"
-  "sort"
   "strings"
   "time"
 
+  "github.com/rickhull/rincon/internal/calibration"
   "github.com/rickhull/rincon/internal/capabilities"
   "github.com/rickhull/rincon/internal/cli"
   "github.com/rickhull/rincon/internal/config"
+  "github.com/rickhull/rincon/internal/harness/input"
   "github.com/rickhull/rincon/internal/probe"
   "github.com/rickhull/rincon/internal/provider"
+  "github.com/rickhull/rincon/internal/route"
 )
 
 //go:embed prompts
@@ -31,16 +33,8 @@ const (
   OutcomeRetryableFailure OutcomeStatus = "retryable_failure"
 )
 
-// RouteResolution tracks what Rincon requested versus what the gateway/provider
-// actually resolved. For non-gateway routes the Resolved fields stay empty.
-type RouteResolution struct {
-  RequestedProvider string `json:"requested_provider,omitempty"`
-  ResolvedProvider  string `json:"resolved_provider,omitempty"`
-  RequestedModel    string `json:"requested_model,omitempty"`
-  ResolvedModel     string `json:"resolved_model,omitempty"`
-
-  providerSlug string // internal: harness-native provider id, not serialized
-}
+// RouteResolution is a re-export from the route package for backward compatibility.
+type RouteResolution = route.RouteResolution
 
 type FailureClass string
 
@@ -53,204 +47,38 @@ const (
 
 // Outcome represents the JSON outcome written after a task run.
 type Outcome struct {
-  Status          OutcomeStatus           `json:"status"`
-  WorkItemID      string                  `json:"work_item_id"`
-  Harness         string                  `json:"harness,omitempty"`
-  Command         string                  `json:"command"`
-  Model           string                  `json:"model"`
-  Repo            string                  `json:"repo"`
-  Task            string                  `json:"task"`
-  Capability      string                  `json:"capability,omitempty"`
-  Output          capabilities.OutputKind `json:"output,omitempty"`
-  Summary         string                  `json:"summary"`
-  InputKind       capabilities.InputKind  `json:"input_kind,omitempty"`
-  InputRef        string                  `json:"input_ref,omitempty"`
-  InputHash       string                  `json:"input_hash,omitempty"`
-  ArtifactID      string                  `json:"artifact_id,omitempty"`
-  ArtifactURL     string                  `json:"artifact_url,omitempty"`
-  DurationSeconds float64                 `json:"duration_seconds"`
-  StdoutBytes     int                     `json:"stdout_bytes"`
-  ExitCode        int                     `json:"exit_code"`
-  TimedOut        bool                    `json:"timed_out"`
-  GitStatus       []string                `json:"git_status"`
-  FailureClass    FailureClass            `json:"failure_class,omitempty"`
-  Route           RouteResolution         `json:"route,omitempty"`
+  Status          OutcomeStatus               `json:"status"`
+  WorkItemID      string                      `json:"work_item_id"`
+  Harness         string                      `json:"harness,omitempty"`
+  Command         string                      `json:"command"`
+  Model           string                      `json:"model"`
+  Repo            string                      `json:"repo"`
+  Task            string                      `json:"task"`
+  Capability      string                      `json:"capability,omitempty"`
+  Output          capabilities.OutputKind     `json:"output,omitempty"`
+  Summary         string                      `json:"summary"`
+  InputKind       capabilities.InputKind      `json:"input_kind,omitempty"`
+  InputRef        string                      `json:"input_ref,omitempty"`
+  InputHash       string                      `json:"input_hash,omitempty"`
+  ArtifactID      string                      `json:"artifact_id,omitempty"`
+  ArtifactURL     string                      `json:"artifact_url,omitempty"`
+  DurationSeconds float64                     `json:"duration_seconds"`
+  StdoutBytes     int                         `json:"stdout_bytes"`
+  ExitCode        int                         `json:"exit_code"`
+  TimedOut        bool                        `json:"timed_out"`
+  GitStatus       []string                    `json:"git_status"`
+  FailureClass    FailureClass                `json:"failure_class,omitempty"`
+  Route           RouteResolution             `json:"route,omitempty"`
+  Prediction      *calibration.Prediction     `json:"prediction,omitempty"`
+  OutcomeSummary  *calibration.OutcomeSummary `json:"outcome_summary,omitempty"`
 }
 
-// LoadDefaultHarnesses returns the built-in harness invocation catalog.
-func LoadDefaultHarnesses() (map[string]*config.HarnessConfig, error) {
-  return map[string]*config.HarnessConfig{
-    "claude": {
-      Command:        "claude",
-      Args:           []string{"--print", "--dangerously-skip-permissions", "{prompt_file}"},
-      Provider:       "anthropic",
-      TimeoutSeconds: 1800,
-    },
-    "codex": {
-      Command: "codex",
-      Args: []string{
-        "exec", "--ephemeral",
-        "--config", `ask_for_approval="never"`,
-        "--sandbox", "{codex_sandbox}",
-        "{prompt_file}",
-      },
-      Provider:       "openai",
-      TimeoutSeconds: 1800,
-    },
-    "dirac": {
-      Command: "dirac",
-      Args: []string{
-        "-y",
-        "--provider", "{provider_slug}",
-        "--model", "{provider_model}",
-      },
-      Provider:       "openrouter",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 1800,
-    },
-    "gemini": {
-      Command:        "gemini",
-      Args:           []string{"--approval-mode", "yolo", "-p", ""},
-      Provider:       "gemini",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 1800,
-    },
-    "opencode": {
-      Command: "opencode",
-      Args: []string{
-        "run", "--dangerously-skip-permissions",
-        "--model", "{model}",
-        "{prompt_file}",
-      },
-      Provider:       "openrouter",
-      TimeoutSeconds: 1800,
-    },
-    "pi": {
-      Command: "pi",
-      Args: []string{
-        "--no-session", "--print",
-        "--tools", "{pi_tools}",
-        "--provider", "{provider_slug}",
-        "--model", "{provider_model}",
-      },
-      Provider:       "openrouter",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 600,
-    },
-    "pi-ask": {
-      Command: "pi",
-      Args: []string{
-        "--no-session", "--print",
-        "--no-skills", "--no-extensions", "--no-tools",
-        "--provider", "{provider_slug}",
-        "--model", "{provider_model}",
-      },
-      Provider:       "openrouter",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 600,
-    },
-    "pi-nav": {
-      Command: "pi",
-      Args: []string{
-        "--no-session", "--print",
-        "--no-skills", "--no-extensions",
-        "--tools", "{pi_tools}",
-        "--provider", "{provider_slug}",
-        "--model", "{provider_model}",
-      },
-      Provider:       "openrouter",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 600,
-    },
-    "llm": {
-      Command:        "llm",
-      Args:           []string{"--model", "{provider_model}"},
-      Provider:       "openrouter",
-      StdinFrom:      "prompt",
-      TimeoutSeconds: 300,
-    },
-    "aider": {
-      Command:        "aider",
-      Args:           []string{"--yes-always", "--no-auto-commits", "--model", "{model}", "--message-file", "{prompt_file}"},
-      Provider:       "openrouter",
-      TimeoutSeconds: 1800,
-    },
-    "aider-ask": {
-      Command:        "aider",
-      Args:           []string{"--edit-format", "ask", "--map-tokens", "0", "--no-git", "--yes-always", "--no-stream", "--no-pretty", "--model", "{model}", "--message-file", "{prompt_file}"},
-      Provider:       "openrouter",
-      TimeoutSeconds: 1800,
-    },
-    "aider-nav": {
-      Command:        "aider",
-      Args:           []string{"--edit-format", "ask", "--yes-always", "--no-stream", "--no-pretty", "--model", "{model}", "--message-file", "{prompt_file}"},
-      Provider:       "openrouter",
-      TimeoutSeconds: 1800,
-    },
-    "aider-edit": {
-      Command:        "aider",
-      Args:           []string{"--yes-always", "--no-auto-commits", "--model", "{model}", "--message-file", "{prompt_file}"},
-      Provider:       "openrouter",
-      TimeoutSeconds: 1800,
-    },
-  }, nil
-}
-
-// MergedHarnesses returns the built-in defaults overlaid with per-name
-// overrides from .rincon.toml at repoPath. Override is wholesale: any name
-// present in .rincon.toml replaces the built-in entry.
-func MergedHarnesses(repoPath string) (map[string]*config.HarnessConfig, error) {
-  merged, err := LoadDefaultHarnesses()
-  if err != nil {
-    return nil, err
-  }
-  rc, err := config.Read(filepath.Join(repoPath, config.Filename))
-  if err != nil {
-    return nil, cli.FatalBadArg.With(fmt.Sprintf("reading %s: %v", config.Filename, err))
-  }
-  for name, hc := range rc.Harness {
-    merged[name] = hc
-  }
-  return merged, nil
-}
-
-// ResolveHarness returns the named harness invocation, applying .rincon.toml
-// overrides on top of the embedded defaults. If name is empty, the only entry
-// is returned (or an error if the merged map has zero or multiple entries).
-func ResolveHarness(name, repoPath string) (*config.HarnessConfig, error) {
-  merged, err := MergedHarnesses(repoPath)
-  if err != nil {
-    return nil, err
-  }
-  if name == "" {
-    switch len(merged) {
-    case 0:
-      return nil, cli.FatalNotFound.With("no harness configured")
-    case 1:
-      for _, hc := range merged {
-        return hc, nil
-      }
-    default:
-      names := sortedKeys(merged)
-      return nil, cli.FatalBadArg.With(
-        fmt.Sprintf("multiple harnesses available, specify one: %s", strings.Join(names, ", ")))
-    }
-  }
-  hc, ok := merged[name]
-  if !ok {
-    return nil, cli.FatalNotFound.With(fmt.Sprintf("harness=%s", name))
-  }
-  return hc, nil
-}
-
-func sortedKeys(m map[string]*config.HarnessConfig) []string {
-  out := make([]string, 0, len(m))
-  for k := range m {
-    out = append(out, k)
-  }
-  sort.Strings(out)
-  return out
-}
+// Re-exports from route package for backward compatibility.
+var (
+  LoadDefaultHarnesses = route.LoadDefaultHarnesses
+  MergedHarnesses      = route.MergedHarnesses
+  ResolveHarness       = route.ResolveHarness
+)
 
 // RunCheck verifies the named harness command from the merged catalog is on
 // PATH. cfg.Task may carry the harness name; empty defaults to the unique
@@ -305,17 +133,22 @@ func RunTask(cfg *cli.Config) error {
     return err
   }
 
-  res, err := execHarness(hc, fullPrompt, repoPath, nil, resolveExecTimeout(0, hc, cfg.Timeout))
+  res, err := execHarness(hc, fullPrompt, repoPath, nil, input.ResolveTimeout(0, hc, cfg.Timeout))
   if err != nil {
     return err
   }
 
+  route := ResolveRoute(hc, cfg)
+  model := route.QualifiedModel()
+  if model == "" {
+    model = route.RequestedModel
+  }
   outcome := Outcome{
     Status:          res.Status,
     WorkItemID:      cfg.WorkItemID,
     Harness:         cfg.Harness,
     Command:         hc.Command,
-    Model:           cfg.Model,
+    Model:           model,
     Repo:            cfg.Repo,
     Task:            cfg.Task,
     Summary:         res.Stdout,
@@ -325,7 +158,7 @@ func RunTask(cfg *cli.Config) error {
     TimedOut:        res.TimedOut,
     GitStatus:       res.GitStatus,
     FailureClass:    res.FailureClass,
-    Route:           routeResolution(hc, cfg),
+    Route:           route,
   }
 
   return WriteOutcome(cfg.OutcomeDir, outcome)
@@ -341,6 +174,7 @@ type ExecResult struct {
   TimedOut        bool
   GitStatus       []string
   FailureClass    FailureClass
+  Usage           *PiUsage
 }
 
 // execHarness runs the configured command, substituting brace tokens in argv,
@@ -427,10 +261,9 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
   stdoutStr := stdout.String()
   stderrStr := stderr.String()
 
-  // Classify on stdout only — harness stderr often contains noise
-  // (env-var warnings, banner lines) that triggers false positives on
-  // otherwise-successful runs.  Fall back to stderr only when the exit
-  // code is nonzero and stdout gave no signal.
+  // Classify against raw stdout before JSONL parsing replaces it with
+  // model output text. Error signals live in the raw stream (429
+  // messages, rate-limit text), not in the extracted response.
   fc := classifyFailure(stdoutStr, exitCode)
   if fc == FailureNone && exitCode != 0 && stderrStr != "" {
     fc = classifyFailure(stderrStr, exitCode)
@@ -438,6 +271,13 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 
   if status == OutcomeSuccess && fc != FailureNone {
     status = OutcomeRetryableFailure
+  }
+
+  var usage *PiUsage
+  if hc.OutputMode == "pi_json" && stdoutStr != "" {
+    parsed := parsePiJSONL(stdoutStr)
+    usage = &parsed.Usage
+    stdoutStr = parsed.Text
   }
 
   return &ExecResult{
@@ -449,6 +289,7 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
     TimedOut:        timedOut,
     GitStatus:       gitLines,
     FailureClass:    fc,
+    Usage:           usage,
   }, nil
 }
 
@@ -502,12 +343,6 @@ func substitute(s string, vars map[string]string) string {
     s = strings.ReplaceAll(s, "{"+k+"}", v)
   }
   return s
-}
-
-// routeResolution builds a RouteResolution from the harness config and the
-// effective model string.
-func routeResolution(hc *config.HarnessConfig, cfg *cli.Config) RouteResolution {
-  return ResolveRoute(hc, cfg)
 }
 
 // applyLLMKeyEnv returns env with llm-plugin-specific key env vars populated

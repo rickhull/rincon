@@ -3,6 +3,7 @@
 API endpoint: `https://ai-gateway.vercel.sh/v1`
 Auth: `AI_GATEWAY_API_KEY`
 Kind: `gateway`
+Canonical name (pi): `vercel-ai-gateway`
 Status: not yet in Rincon provider catalog
 
 ## Pricing model
