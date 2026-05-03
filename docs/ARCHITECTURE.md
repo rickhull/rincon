@@ -1,9 +1,40 @@
 # Architecture
 
-Rincon is now a Go CLI. Forge metadata is embedded in the Go binary and exposed
-through `rincon forge ...`. The previous POSIX shell implementation was
-absorbed into Go; historical shell migration notes live in `docs/PROPOSAL_LOG.md`
-and `docs/GO_LOG.md`.
+Rincon is an async delegation framework that runs coding agents on schedule. It
+is a Go CLI. Forge metadata is embedded in the Go binary and exposed through
+`rincon forge ...`. The previous POSIX shell implementation was absorbed into
+Go; historical shell migration notes live in `docs/PROPOSAL_LOG.md` and
+`docs/GO_LOG.md`.
+
+## Design philosophy
+
+Agents like Claude Code, Codex, and Gemini work at human-scale throughput. They
+are faster than a human at some tasks (searching codebases, generating
+boilerplate) and slower at others (queuing for model capacity, getting stuck in
+loops). In aggregate, the work rate is comparable to a competent human.
+
+Sync tools (Claude Code, Codex, Cursor) pair the human and agent in a tight
+interactive loop. The human waits while the agent works. The experience is
+limited by the agent's throughput and the human's attention span.
+
+Rincon takes the same human-scale throughput and decouples it from the human's
+time. The agent works on schedule — hourly, daily, on commit, on event. The
+human reviews outcomes, not processes. This is async delegation: the same work,
+a fundamentally different experience.
+
+The async model unlocks things that don't work in sync:
+
+- **Patience is free.** Rate-limited by a free API tier? Retry next cycle. No
+  human is blocked. This makes free-tier providers production-viable.
+- **Coverage compounds.** You'd never sit and watch an agent check for
+  misspellings every morning. But if it just happens, that's valuable.
+- **Scale is horizontal.** Multiple agents can work different repos and tasks
+  simultaneously because none need human attention while running.
+- **Consistency is automatic.** The agent applies the same standards every time,
+  without fatigue, across every repo, on every cycle.
+
+Rincon does not promise speed. It promises availability, consistency, and
+decoupling from human time.
 
 ## Dispatch Flow
 
@@ -15,6 +46,12 @@ and `docs/GO_LOG.md`.
 4. `cmd/rincon` dispatches through a single `actionHandlers` table.
 5. Handler packages perform the work and write either text output or JSON.
 
+The `capabilities` action reads the embedded catalog, probes which harness
+binaries are on PATH, and prints a table of per-capability availability.
+Catalog entries live in `internal/capabilities/catalog.go`. The companion
+`do` action dispatches a single capability end-to-end — see
+`docs/CAPABILITIES.md`.
+
 The public CLI deliberately keeps the old shell-friendly `key=value` shape. The
 implementation should prefer typed Go internals behind that boundary.
 
@@ -25,7 +62,8 @@ is the `rincon` command, its `key=value` argument shape, its `.rincon.toml` and
 `RINCON.md` conventions, and its documented artifact vocabulary (`issue`,
 `pull_request`). Go packages are deliberately kept under `internal/` so they
 cannot be imported by external modules; no current Go package API is part of
-the public surface.
+the public surface. No public Go API is planned until there is a concrete
+external user and a willingness to maintain compatibility.
 
 ## Module Layout
 
@@ -40,12 +78,16 @@ internal/cli/
   errors.go          structured fatal error codes
 
 internal/adapter/
-  adapter.go         domain types (Artifact, Capabilities, VerifyReport,
-                     UnsupportedError) and NewAdapter factory
+  adapter.go         adapter interface, domain types, UnsupportedError,
+                     NewAdapter factory
   runner.go          Runner interface and ExecRunner for subprocess execution
   gh.go              gh CLI adapter (GHAdapter): issue/PR operations
+  glab.go            glab CLI adapter (GitLab)
+  fj.go              fj CLI adapter (Forgejo/Codeberg)
+  tea.go             tea CLI adapter (Gitea)
   dryrun.go          dry-run JSON payloads
   verify.go          auth/git/repo/label/status checks
+  *_verify.go        adapter-specific verify helpers
 
 internal/auth/
   cache.go           XDG token cache
@@ -62,18 +104,51 @@ internal/forge/
   resolve.go         forge/host/cli defaults from embedded metadata
 
 internal/harness/
-  harness.go         backend abstraction, prompt loading, outcome writing
-  aider.go           aider backend
-  codex.go           codex backend
+  harness.go         generic runner, embedded harness.toml loader, outcome writing
+  harness.toml       embedded default invocation catalog (claude/codex/gemini/llm/opencode/pi)
+  do.go              `rincon do` execution path (catalog → harness → input → exec)
+  tokens.go          capability-derived token resolvers ({codex_sandbox}, {pi_tools}, {llm_model})
+  gemini.go          .gemini/settings.json read/write for headless auth
+  prompts/           legacy `rincon run` task prompts (preamble + body)
+
+internal/config/
+  config.go          .rincon.toml loading and writing (ForgeConfig, HarnessConfig map keyed by name)
+
+internal/capabilities/
+  catalog.go         v1 capability catalog (21 Entry structs: Tier A/B/C)
+  lookup.go          by-name catalog lookup (FindEntry)
+  prompt.go          embedded Tier A prompt loader (LoadPrompt)
+  prompts/           embedded Tier A prompt templates (one .txt per Tier A capability)
+  probe.go           harness PATH probing and per-capability availability resolution
+  report.go          rincon capabilities table output
+
+internal/git/
+  git.go             git subprocess helpers
 
 internal/rincon/
   client.go          subprocess client used by CLI-level tests
   fakegh.go          fake gh compiler/helper for tests
+  testdata/fakeglab/ Go fake for glab command responses
+  testdata/faketea/  Go fake for tea command responses
   testdata/fakegh/   Go fake for gh command responses
 
 bin/
   rincon             ignored build artifact from go-build
 ```
+
+## Typed Enums
+
+Closed-set values that drive control flow are typed, not raw strings:
+
+- `ArtifactKind`, `StateKind`, `RunMode` — in `internal/cli/kinds.go`
+- `ActionName`, `CLIName`, `ForgeKey` — in `internal/cli/kinds.go`
+- `FatalCode` — in `internal/cli/errors.go`
+- `OutcomeStatus` — in `internal/harness/harness.go`
+- `Tier` — in `internal/capabilities/catalog.go`
+
+Each type has a `Parse*` helper at the input boundary and a `String()` method.
+Values that are user data, free-form identity, or open-ended remain untyped
+strings.
 
 ## Adapter Boundary
 
@@ -83,20 +158,31 @@ Forge operations go through `internal/adapter`. The current entry point is:
 a, err := adapter.NewAdapter(cfg, nil) // nil Runner → ExecRunner
 ```
 
-`NewAdapter` dispatches on `cfg.CLI`. Only `gh` is implemented; other values
-return `*adapter.UnsupportedError`. The factory returns `*GHAdapter` today; a
-polymorphic `Adapter` interface is deferred until a second implementation
-(`glab`, `tea`) earns it.
+`NewAdapter` dispatches on `cfg.CLI` and currently supports `gh`, `glab`,
+`fj`, and `tea`. Unknown CLIs return `*adapter.UnsupportedError`.
 
-Subprocess execution is isolated behind `adapter.Runner`. `GHAdapter` and its
-verify helpers invoke `gh` and `git` through the runner, so tests can inject
-fakes without compiling a `gh` replacement onto `PATH`. Production callers use
+`adapter.Adapter` is the shared interface for artifact operations, dry-run
+payloads, verification, status reporting, and repo listing. The concrete
+adapters are:
+
+- `GHAdapter` for GitHub through `gh`
+- `GLabAdapter` for GitLab through `glab`
+- `FJAdapter` for Forgejo/Codeberg through `fj`
+- `TeaAdapter` for Gitea through `tea`
+
+Subprocess execution is isolated behind `adapter.Runner`. The CLI-backed
+adapters invoke their respective binaries through the runner, so tests can
+inject fakes without compiling replacements onto `PATH`. Production callers use
 `ExecRunner` implicitly by passing `nil`.
 
-Typed domain vocabulary (`Artifact`, `ArtifactKind`, `Capabilities`,
-`VerifyReport`) lives in `adapter.go` as the target shape for future migration
-away from `map[string]any` returns. Current method signatures still return
-untyped maps; `main.go` encodes those directly as JSON.
+`go-gh` exists, but it does not buy a separate adapter path here. It still
+shells to `gh` for parts of the workflow, so adopting it would add a special
+case without a tangible boundary benefit.
+
+Typed domain vocabulary (`Artifact`, `ArtifactKind`, `Capabilities`, and the
+verify/status report structs) lives in `adapter.go`. Some adapter methods
+still return untyped maps or strings, so the next cleanup is to tighten that
+surface further without changing the CLI contract.
 
 ## Build And Test Entry Points
 
@@ -115,7 +201,13 @@ untyped maps; `main.go` encodes those directly as JSON.
 - Config and credentials default to `${XDG_CONFIG_HOME:-$HOME/.config}/rincon`.
 - Forge metadata is embedded from `internal/forge/forges.config`; no external
   forge data file is required at runtime.
-- GitHub operations currently use the `gh` CLI rather than direct GraphQL/REST
-  for issue and PR CRUD.
+- GitHub, GitLab, Forgejo/Codeberg, and Gitea operations currently use their
+  respective CLIs rather than direct GraphQL/REST for issue and PR CRUD.
 - GitHub App token minting uses Go `net/http` and `crypto/rsa` directly.
-- Harness backends are selected by `harness=aider|codex`.
+- Harness invocations are loaded from the embedded
+  `internal/harness/harness.toml` catalog and overlaid with any
+  `[harness.<name>]` blocks in `.rincon.toml`. Override is wholesale
+  per name; see `docs/HARNESS_TOML.md`.
+- Tier A capabilities ship with embedded prompt templates under
+  `internal/capabilities/prompts/`; `rincon do <name>` composes prompt
+  + prepared input and execs the resolved harness.

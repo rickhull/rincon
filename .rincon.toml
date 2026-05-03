@@ -1,0 +1,4 @@
+[forge]
+  forge = "github"
+  repo = "rickhull/rincon"
+  label = "rincon"

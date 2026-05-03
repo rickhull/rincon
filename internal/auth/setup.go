@@ -1,6 +1,7 @@
 package auth
 
 import (
+	_ "embed"
 	"bufio"
 	"fmt"
 	"io"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/rickhull/rincon/internal/cli"
 )
+
+//go:embed example.config
+var exampleConfig string
 
 // configDir returns the rincon configuration directory.
 func configDir() string {
@@ -55,19 +59,24 @@ func configVal(key string) string {
 	return ""
 }
 
+// readKey finds a KEY=VALUE line in a string and returns the value.
+func readKey(content, key string) string {
+	prefix := key + "="
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimPrefix(line, prefix)
+		}
+	}
+	return ""
+}
+
 // readKeyFromFile reads a KEY=VALUE line from any file.
 func readKeyFromFile(path, key string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}
-	prefix := key + "="
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, prefix) {
-			return strings.TrimPrefix(line, prefix)
-		}
-	}
-	return ""
+	return readKey(string(data), key)
 }
 
 // accum writes a KEY=VALUE line to the config file atomically.
@@ -144,7 +153,7 @@ func confirm(in *bufio.Reader, out io.Writer, label string) error {
 			out.Write(data)
 			fmt.Fprintf(out, "\nTo clean: rm %s\n", cfgPath)
 		}
-		return &cli.FatalError{Code: cli.FatalBadArg, Message: "user aborted"}
+		return cli.FatalBadArg.With("user aborted")
 	}
 }
 
@@ -171,15 +180,11 @@ func SetupWizard(in io.Reader, out io.Writer) error {
 	defaultInstallationID := configVal("RINCON_GH_INSTALLATION_ID")
 	defaultFingerprint := configVal("RINCON_GH_PEM_FINGERPRINT")
 
-	root := os.Getenv("RINCON_ROOT")
-	exampleCfg := filepath.Join(root, "etc", "example.config")
-	if _, err := os.Stat(exampleCfg); err == nil {
-		if defaultAppName == "" {
-			defaultAppName = readKeyFromFile(exampleCfg, "RINCON_GH_APP_NAME")
-		}
-		if defaultHomepage == "" {
-			defaultHomepage = readKeyFromFile(exampleCfg, "RINCON_GH_APP_HOMEPAGE")
-		}
+	if defaultAppName == "" {
+		defaultAppName = readKey(exampleConfig, "RINCON_GH_APP_NAME")
+	}
+	if defaultHomepage == "" {
+		defaultHomepage = readKey(exampleConfig, "RINCON_GH_APP_HOMEPAGE")
 	}
 	if defaultAppName == "" {
 		defaultAppName = "Rincon-agent"
@@ -282,10 +287,7 @@ func SetupWizard(in io.Reader, out io.Writer) error {
 	}
 	fingerprint = strings.TrimSpace(fingerprint)
 	if !fingerprintRe.MatchString(fingerprint) {
-		return &cli.FatalError{
-			Code:    cli.FatalBadArg,
-			Message: `fingerprint must start with "SHA256:" and end with "="`,
-		}
+		return cli.FatalBadArg.With(`fingerprint must start with "SHA256:" and end with "="`)
 	}
 	if err := accum("RINCON_GH_PEM_FINGERPRINT", fingerprint); err != nil {
 		return err
@@ -373,13 +375,13 @@ func EnsureSetup(out io.Writer) error {
 
 	if hardFail {
 		fmt.Fprintf(out, "\nEdit %s and rerun: bin/rincon ensure_setup\n", cfgPath)
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "config incomplete"}
+		return cli.FatalMissing.With("config incomplete")
 	}
 
 	fmt.Fprintf(out, "\npem:    %s\n", pemPath)
 	if _, err := os.Stat(pemPath); err != nil {
 		fmt.Fprintf(out, "  ERROR: not found -- place it at %s\n", pemPath)
-		return &cli.FatalError{Code: cli.FatalNotFound, Message: fmt.Sprintf("pem file not found: %s", pemPath)}
+		return cli.FatalNotFound.With(fmt.Sprintf("pem file not found: %s", pemPath))
 	}
 	fmt.Fprintln(out, "  found")
 

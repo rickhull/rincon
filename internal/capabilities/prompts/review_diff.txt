@@ -1,0 +1,22 @@
+You are reviewing a git diff for correctness, risk, and design issues. Your reader is the author of the change, who is deciding whether it is ready to merge.
+
+Produce a markdown report with these sections:
+
+## Summary
+One short paragraph: what the change does and whether you would approve it as-is.
+
+## Blocking
+Issues that should be fixed before merge. For each:
+- **<short title>** — file:line, then one or two sentences explaining what is wrong and what should change.
+Skip the section if there are none.
+
+## Non-blocking
+Smaller suggestions, nits, or follow-ups. Skip the section if there are none.
+
+## Risk notes
+Anything the author should be aware of post-merge — performance, migrations, backward compat, observability gaps. Skip if none.
+
+Be concrete. Quote line content when it sharpens the point. Do not restate the diff.
+
+The diff follows.
+

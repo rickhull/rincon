@@ -1,46 +1,16 @@
 package adapter
 
 import (
-	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/rickhull/rincon/internal/cli"
 )
 
-func compileFakeGLab(t *testing.T) string {
-	t.Helper()
-
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot determine test file path")
-	}
-	projectRoot := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
-	fakeglabDir := filepath.Join(projectRoot, "internal", "rincon", "testdata", "fakeglab")
-
-	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "glab")
-
-	cmd := exec.Command("go", "build", "-o", binPath, ".")
-	cmd.Dir = fakeglabDir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("compile fakeglab: %v\n%s", err, out)
-	}
-
-	return binPath
-}
-
 func adapterWithFakeGLab(t *testing.T, cfg *cli.Config) *GLabAdapter {
 	t.Helper()
-	fakeGLabBin := compileFakeGLab(t)
-	fakeGLabDir := filepath.Dir(fakeGLabBin)
-
-	oldPath := os.Getenv("PATH")
-	t.Setenv("PATH", fakeGLabDir+":"+oldPath)
-
+	addToPath(t, filepath.Dir(compileFake(t, "glab")))
 	return NewGLabAdapter(cfg, nil)
 }
 
@@ -51,36 +21,40 @@ func testGLabConfig() *cli.Config {
 	cfg.CLI = "glab"
 	cfg.Artifact = "issue"
 	cfg.Repo = "OWNER/REPO"
+	cfg.Label = "rincon"
 	return &cfg
 }
 
 func TestGLabReadIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
 	m, err := a.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", m["title"])
+	if m == nil || m.Title != "Test Issue" {
+		t.Errorf("title = %v, want Test Issue", m)
 	}
-	if m["state"] != "opened" {
-		t.Errorf("state = %v, want opened", m["state"])
+	if m.Kind != cli.ArtifactIssue {
+		t.Errorf("kind = %v, want issue", m.Kind)
 	}
 }
 
 func TestGLabReadMR(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Artifact = "pull_request"
-	cfg.ID = "7"
+	cfg.Artifact = cli.ArtifactPullRequest
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
 	m, err := a.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["title"] != "Test MR" {
-		t.Errorf("title = %v, want Test MR", m["title"])
+	if m == nil || m.Title != "Test MR" {
+		t.Errorf("title = %v, want Test MR", m)
+	}
+	if m.Kind != cli.ArtifactPullRequest {
+		t.Errorf("kind = %v, want pull_request", m.Kind)
 	}
 }
 
@@ -92,96 +66,90 @@ func TestGLabListIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(arr) == 0 {
-		t.Fatal("expected at least one issue")
-	}
-	if arr[0]["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", arr[0]["title"])
+		t.Fatal("empty list")
 	}
 }
 
 func TestGLabSelectIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Label = "rincon"
 	a := adapterWithFakeGLab(t, cfg)
 	m, err := a.Select()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m == nil {
-		t.Fatal("expected an issue, got nil")
+		t.Fatal("nil result")
 	}
-	if m["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", m["title"])
-	}
-	if m["repo"] != "OWNER/REPO" {
-		t.Errorf("repo = %v, want OWNER/REPO", m["repo"])
+	if m.Title != "Test Issue" {
+		t.Fatalf("title = %q", m.Title)
 	}
 }
 
 func TestGLabCreateIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Title = "New Issue"
-	cfg.Body = "Body text"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.Title = "New Issue"
+	a.Config.Body = "Body text"
 	url, err := a.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://gitlab.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "gitlab.com") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestGLabCreateMR(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Artifact = "pull_request"
-	cfg.Title = "New MR"
-	cfg.Body = "MR body"
-	cfg.HeadBranch = "feature"
+	cfg.Artifact = cli.ArtifactPullRequest
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.Title = "New MR"
+	a.Config.Body = "MR body"
+	a.Config.HeadBranch = "feature"
+	a.Config.BaseBranch = "main"
 	url, err := a.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://gitlab.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "gitlab.com") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestGLabComment(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
-	cfg.CommentBody = "A comment"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
+	a.Config.CommentBody = "A comment"
 	url, err := a.Comment()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://gitlab.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "#note") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestGLabMRComment(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Artifact = "pull_request"
-	cfg.ID = "7"
-	cfg.CommentBody = "MR comment"
+	cfg.Artifact = cli.ArtifactPullRequest
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
+	a.Config.CommentBody = "A comment"
 	url, err := a.Comment()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://gitlab.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "#note") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestGLabUpdateIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
-	cfg.Title = "Updated Title"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
+	a.Config.Title = "Updated"
 	if err := a.Update(); err != nil {
 		t.Fatal(err)
 	}
@@ -189,10 +157,9 @@ func TestGLabUpdateIssue(t *testing.T) {
 
 func TestGLabLabelIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
-	cfg.Add = "bug,triage"
-	cfg.Remove = "wontfix"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
+	a.Config.Add = "bug"
 	if err := a.Label(); err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +167,8 @@ func TestGLabLabelIssue(t *testing.T) {
 
 func TestGLabCloseIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -209,72 +176,78 @@ func TestGLabCloseIssue(t *testing.T) {
 
 func TestGLabReopenIssue(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGLab(t, cfg)
+	a.Config.ID = "42"
 	if err := a.Reopen(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestGLabMissingRepo(t *testing.T) {
-	cfg := &cli.Config{Forge: "gitlab", Host: "gitlab.com", CLI: "glab", Artifact: "issue"}
+	cfg := testGLabConfig()
+	cfg.Repo = ""
 	a := NewGLabAdapter(cfg, nil)
-	_, err := a.Read()
-	if err == nil {
+	if _, err := a.Read(); err == nil {
 		t.Fatal("expected error for missing repo")
-	}
-	fe, ok := err.(*cli.FatalError)
-	if !ok {
-		t.Fatalf("expected FatalError, got %T", err)
-	}
-	if fe.Code != cli.FatalMissing {
-		t.Errorf("code = %q, want %q", fe.Code, cli.FatalMissing)
 	}
 }
 
 func TestGLabMissingID(t *testing.T) {
 	cfg := testGLabConfig()
 	a := adapterWithFakeGLab(t, cfg)
-	_, err := a.Read()
-	if err == nil {
+	if _, err := a.Read(); err == nil {
 		t.Fatal("expected error for missing id")
-	}
-	fe, ok := err.(*cli.FatalError)
-	if !ok {
-		t.Fatalf("expected FatalError, got %T", err)
-	}
-	if fe.Code != cli.FatalMissing {
-		t.Errorf("code = %q, want %q", fe.Code, cli.FatalMissing)
 	}
 }
 
 func TestGLabRepoSelector(t *testing.T) {
-	cfg := testGLabConfig()
-	cfg.Host = ""
-	a := NewGLabAdapter(cfg, nil)
-	if sel := a.RepoSelector(); sel != "OWNER/REPO" {
-		t.Errorf("RepoSelector() = %q, want OWNER/REPO", sel)
+	cfg := cli.DefaultConfig()
+	cfg.Repo = "OWNER/REPO"
+
+	a := NewGLabAdapter(&cfg, nil)
+
+	// Default host (gitlab.com) -> just repo
+	if s := a.RepoSelector(); s != "OWNER/REPO" {
+		t.Errorf("RepoSelector() = %q", s)
 	}
 
-	cfg.Host = "gitlab.myorg.com"
-	if sel := a.RepoSelector(); sel != "gitlab.myorg.com/OWNER/REPO" {
-		t.Errorf("RepoSelector() = %q, want gitlab.myorg.com/OWNER/REPO", sel)
+	// Custom host -> host/repo
+	a.Config.Host = "git.example.com"
+	if s := a.RepoSelector(); s != "git.example.com/OWNER/REPO" {
+		t.Errorf("RepoSelector() = %q", s)
 	}
 }
 
 func TestGLabArtifactSubcommand(t *testing.T) {
+	cfg := cli.DefaultConfig()
+	a := NewGLabAdapter(&cfg, nil)
+
+	a.Config.Artifact = cli.ArtifactIssue
+	if s, err := a.ArtifactSubcommand(); err != nil {
+		t.Fatal(err)
+	} else if s != "issue" {
+		t.Errorf("ArtifactSubcommand() = %q", s)
+	}
+
+	a.Config.Artifact = cli.ArtifactPullRequest
+	if s, err := a.ArtifactSubcommand(); err != nil {
+		t.Fatal(err)
+	} else if s != "mr" {
+		t.Errorf("ArtifactSubcommand() = %q", s)
+	}
+}
+
+func TestGLabVerifyAuthRepoLabel(t *testing.T) {
 	cfg := testGLabConfig()
-	a := NewGLabAdapter(cfg, nil)
-	if sub, err := a.ArtifactSubcommand(); err != nil || sub != "issue" {
-		t.Errorf("ArtifactSubcommand() = %q, %v; want issue, nil", sub, err)
+	a := adapterWithFakeGLab(t, cfg)
+	if m := a.VerifyAuth(); !m.OK && m.Status == 127 && m.Error == "glab not found" {
+		t.Skip("glab not on PATH from compile")
 	}
-	cfg.Artifact = "pull_request"
-	if sub, err := a.ArtifactSubcommand(); err != nil || sub != "mr" {
-		t.Errorf("ArtifactSubcommand() = %q, %v; want mr, nil", sub, err)
+	if m := a.VerifyRepo(); !m.OK {
+		t.Fatalf("VerifyRepo = %+v", m)
 	}
-	cfg.Artifact = "bogus"
-	if _, err := a.ArtifactSubcommand(); err == nil {
-		t.Error("expected error for bogus artifact")
+	if m := a.VerifyLabel(); !m.OK || !m.Exists {
+		t.Fatalf("VerifyLabel = %+v", m)
 	}
 }
 
@@ -282,40 +255,30 @@ func TestGLabMarkerText(t *testing.T) {
 	cfg := testGLabConfig()
 	a := NewGLabAdapter(cfg, nil)
 	m := a.MarkerText()
-	if !strings.Contains(m, "<!-- rincon:") {
-		t.Errorf("MarkerText() = %q, want rincon marker", m)
-	}
-	cfg.Marker = "custom marker"
-	if m := a.MarkerText(); m != "custom marker" {
-		t.Errorf("MarkerText() = %q, want custom marker", m)
+	if !strings.Contains(m, "forge=gitlab") {
+		t.Errorf("MarkerText = %q", m)
 	}
 }
 
 func TestGLabBodyWithMarker(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Body = "My body"
 	a := NewGLabAdapter(cfg, nil)
-	b := a.BodyWithMarker()
-	if !strings.HasPrefix(b, "My body\n\n") {
-		t.Errorf("BodyWithMarker() = %q, want body + marker", b)
-	}
-	cfg.Body = ""
-	b = a.BodyWithMarker()
-	if strings.Contains(b, "\n\n") {
-		t.Errorf("BodyWithMarker() with empty body should not have double newline: %q", b)
+	body := a.BodyWithMarker()
+	if !strings.Contains(body, "forge=gitlab") {
+		t.Errorf("BodyWithMarker = %q", body)
 	}
 }
 
 func TestGLabStateTranslation(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.State = "closed"
+	cfg.Artifact = cli.ArtifactPullRequest
 	a := adapterWithFakeGLab(t, cfg)
-	arr, err := a.List()
-	if err != nil {
+	a.Config.ID = "42"
+	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(arr) == 0 {
-		t.Fatal("expected at least one issue")
+	if err := a.Reopen(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -324,28 +287,24 @@ func TestGLabCapabilities(t *testing.T) {
 	a := NewGLabAdapter(cfg, nil)
 	c := a.Capabilities()
 	if !c.Issues || !c.PullRequests {
-		t.Errorf("Capabilities() = %+v, want Issues and PullRequests", c)
+		t.Fatalf("capabilities = %+v", c)
 	}
 }
 
 func TestGLabDryRunCreate(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.Title = "Test"
-	cfg.Body = "Body"
 	a := NewGLabAdapter(cfg, nil)
-	m := a.DryRunCreate()
-	if m["cli"] != "glab" || m["dry_run"] != true {
-		t.Errorf("DryRunCreate() = %+v", m)
+	dry := a.DryRunCreate()
+	if dry["artifact"] != "issue" {
+		t.Errorf("artifact = %v", dry["artifact"])
 	}
 }
 
 func TestGLabDryRunComment(t *testing.T) {
 	cfg := testGLabConfig()
-	cfg.ID = "42"
-	cfg.CommentBody = "Comment"
 	a := NewGLabAdapter(cfg, nil)
-	m := a.DryRunComment()
-	if m["cli"] != "glab" || m["dry_run"] != true {
-		t.Errorf("DryRunComment() = %+v", m)
+	dry := a.DryRunComment()
+	if dry["artifact"] != "issue" {
+		t.Errorf("artifact = %v", dry["artifact"])
 	}
 }

@@ -39,6 +39,33 @@ func TestReadCachedTokenExpired(t *testing.T) {
 	}
 }
 
+func TestReadCachedTokenMalformed(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RINCON_TOKEN_FILE", filepath.Join(dir, "token"))
+	cachePath := TokenCachePath()
+
+	os.WriteFile(cachePath, []byte("token-only\n"), 0600)
+
+	_, err := ReadCachedToken()
+	if err == nil {
+		t.Fatal("expected error for malformed token cache")
+	}
+}
+
+func TestReadCachedTokenExpiringSoon(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RINCON_TOKEN_FILE", filepath.Join(dir, "token"))
+	cachePath := TokenCachePath()
+
+	soonExp := time.Now().Unix() + 30
+	os.WriteFile(cachePath, []byte("gh_soon_token\n"+fmt.Sprintf("%d\n", soonExp)), 0600)
+
+	_, err := ReadCachedToken()
+	if err == nil {
+		t.Fatal("expected error for soon-expiring token")
+	}
+}
+
 func TestReadCachedTokenMissing(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("RINCON_TOKEN_FILE", filepath.Join(dir, "nonexistent"))

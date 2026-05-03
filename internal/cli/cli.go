@@ -9,13 +9,16 @@ import (
 
 type Config struct {
 	// Forge/route
-	Forge, Host, CLI string
-	Artifact         string
+	Forge    ForgeKey
+	Host     string
+	CLI      CLIName
+	Artifact ArtifactKind
 
 	// Artifact operations
 	Repo, Title, Body, CommentBody string
 	BaseBranch                     string
-	HeadBranch, State              string
+	HeadBranch                     string
+	State                          StateKind
 	Limit                          int
 	ID                             string
 	DryRun                         int
@@ -25,29 +28,38 @@ type Config struct {
 	// Auth
 	Value string
 
+	// Query filters
+	Filter string
+
 	// Harness
-	Task        string
-	Model       string
-	Mode        string
-	Harness     string
-	Timeout     int
-	WorkItemID  string
-	RepoPath    string
-	OutcomeDir  string
+	Task       string
+	Harness    string
+	Model      string
+	Mode       RunMode
+	Timeout    int
+	WorkItemID string
+	RepoPath   string
+	OutcomeDir string
+
+	// Capability execution (`rincon do`)
+	Capability string
+	File       string
+	Files      string
+	DiffBase   string
+	DiffHead   string
 }
 
 func DefaultConfig() Config {
 	return Config{
-		Artifact:   "pull_request",
+		Artifact:   ArtifactPullRequest,
 		BaseBranch: "main",
-		State:      "open",
+		State:      StateOpen,
 		Limit:      20,
 		DryRun:     0,
 		Label:      "rincon",
 		Task:       "task_cwd_list.txt",
 		Model:      "claude-sonnet",
-		Mode:       "dev",
-		Harness:    "aider",
+		Mode:       ModeDev,
 		Timeout:    900,
 		OutcomeDir: ".rincon/outcomes",
 	}
@@ -55,89 +67,107 @@ func DefaultConfig() Config {
 
 func Usage() string {
 	return `usage: rincon <action> [key=value ...]
-       rincon <domain> <subcommand> [key=value ...]
 
 quick start:
   rincon tools
   rincon diagnostics
-  rincon verify adapter host=github.com
-  rincon forge list
+  rincon verify_auth host=github.com
+  rincon forge
 
-namespaced commands (forge only):
-  forge list                       list known forge defaults
-  forge table                      table of known forge defaults
-  forge <key> <field>              print one forge metadata field
+actions:
+  local checks (no args):
+    tools                           check available CLI tools
+    diagnostics                     print environment diagnostics
 
-auth subcommands:
-  auth setup                       setup_wizard
-  auth ensure                      ensure_setup
-  auth token                       mint_token (GitHub) / token storage (other CLIs)
-  auth start_over                  start_over
-
-flat actions:
-  no-arg local checks:
-    tools                           # required args: none
-    diagnostics                     # required args: none
+  forge queries and management:
+    forge                           list known forges
+    enable_forge                    enable a forge
+    disable_forge                   disable a forge
 
   app registration and installation:
-    start_over                      # required args: none
-    setup_wizard                    # required args: none
-    ensure_setup                    # required args: none
-    mint_token                      # required args: none (repo=... required if installation id is not configured)
-    verify                          # required args: route selector (forge=... or host=... or cli=...)
-    shell                           # required args: route selector (mints token, spawns subshell with GH_TOKEN)
+    start_over                      wipe config and start fresh
+    setup_wizard                    interactive setup
+    ensure_setup                    verify or repair setup
+    mint_token                      mint a GitHub App installation token (requires cli=gh)
+    token                           store a forge token (currently cli=glab only)
+    shell                           spawn subshell with GH_TOKEN set (requires cli=gh)
 
-  operations:
-    list_repos                      # required args: route selector (repos accessible to this app installation)
-    list                            # required args: route selector + repo=...
-    create                          # required args: route selector + repo=... + title=... + body=...
-                                    # pull_request also requires: head_branch=...
-    comment                         # required args: route selector + repo=... + id=... + comment_body=...
-    read                            # required args: route selector + repo=... + id=...
-    update                          # required args: route selector + repo=... + id=... (+ title=... and/or body=...)
-    label                           # required args: route selector + repo=... + id=... (+ add=... and/or remove=...)
-    close                           # required args: route selector + repo=... + id=...
-    reopen                          # required args: route selector + repo=... + id=...
-    select                          # required args: route selector + repo=... (+ label=..., state=...)
+  operations (all require route selector: forge=... or host=... or cli=...):
+    list_repos                      list accessible repositories
+    list                            list artifacts
+    create                          create an artifact
+    comment                         add a comment
+    read                            read an artifact
+    update                          update an artifact
+    label                           manage labels
+    close                           close an artifact
+    reopen                          reopen an artifact
+    select                          find an artifact by label/state
 
-  verification (all require route selector: forge=... or host=... or cli=...):
-    verify_auth                     # verify CLI authentication
-    verify_git                      # verify git repository
-    verify_repo                     # verify repository access (+ repo=... for meaningful result)
-    verify_label                    # verify label exists (+ repo=... for meaningful result)
-    verify_all                      # run all verification checks (+ repo=... for full checks)
+  verification (all require route selector):
+    verify_auth                     check CLI authentication
+    verify_git                      check local git state
+    verify_repo                     check repository access
+    verify_label                    check label exists
+    verify_all                      run all verification checks
 
-  harness actions:
-    run                             # run a bounded agent task
-    run check                       # probe the agent harness backend
+  harness:
+    run                             run a bounded agent task
+    run check                       probe the agent backend
+    do                              run a capability (e.g. do name=review_file file=...)
+    enable_gemini                   configure .gemini/settings.json for headless use
 
-  harness key=value parameters (RINCON_RUN_* env vars set defaults):
-    repo=OWNER/REPO     required for run
+  key=value parameters (RINCON_* env vars set defaults):
+    repo=OWNER/REPO     repository
+    artifact=KIND       issue or pull_request (default: pull_request)
+    forge=KEY           forge key (e.g. github)
+    host=HOST           forge hostname
+    cli=NAME            CLI name: gh, glab, fj, tea
+    state=STATE         open, closed, or all (default: open)
+    label=NAME          label name (default: rincon)
+    marker=TEXT         backlog marker format
+    title=TEXT          artifact title
+    body=TEXT           artifact body
+    comment_body=TEXT   comment body
+    id=ID               artifact number
+    head_branch=NAME    PR head branch
+    base_branch=NAME    PR base branch (default: main)
+    dry_run=1           show what would run without executing
+    filter=NAME         query filter (e.g. enabled)
+    add=TEXT            label to add
+    remove=TEXT         label to remove
+    limit=N             max results for list (default: 20)
     task=FILE           task prompt file  (default: task_cwd_list.txt)
     model=NAME          model to use      (default: claude-sonnet)
-    mode=NAME           execution mode    (default: dev)
-                            dev      — no restrictions, edit freely
-                            run      — workspace-write + forge domains only
-                            research — workspace-write + forge + web domains
-    harness=NAME        agent harness     (default: aider)
+    mode=NAME           dev, run, or research (default: dev)
     timeout=SECONDS     hard timeout      (default: 900)
     work_item_id=ID     optional work item identifier
     repo_path=PATH      local repo path   (default: current directory)
-`
+    outcome_dir=PATH    outcome output directory (default: .rincon/outcomes)
+    value=TEXT          token or secret value
+    harness=NAME        harness to use (claude, codex, gemini, llm, opencode, pi)
+    name=CAPABILITY     capability for "rincon do"
+    file=PATH           input file for capabilities with input=file
+    files=PATH,PATH     input files for capabilities with input=files
+    diff_base=REF       base ref for diff input (default: main)
+    diff_head=REF       head ref for diff input (default: HEAD)
+	`
 }
 
 // ParseArgs parses positional args into an action and Config.
 // The first non-key=value arg is the action; subsequent key=value args set
-// config fields. Returns the action string, populated Config, or FatalError on
+// config fields. Returns the action name, populated Config, or FatalError on
 // bad input.
-func ParseArgs(args []string) (string, Config, error) {
+func ParseArgs(args []string) (ActionName, Config, error) {
 	cfg := DefaultConfig()
 
 	// Apply environment variable defaults (matching shell ${VAR:-default})
-	applyEnvDefaults(&cfg)
+	if err := applyEnvDefaults(&cfg); err != nil {
+		return ActionName(""), cfg, err
+	}
 
 	if len(args) == 0 {
-		return "", cfg, nil
+		return ActionName(""), cfg, nil
 	}
 
 	action := args[0]
@@ -152,31 +182,46 @@ func ParseArgs(args []string) (string, Config, error) {
 		val := arg[idx+1:]
 
 		if err := setConfigField(&cfg, key, val); err != nil {
-			return action, cfg, err
+			return ActionName(action), cfg, err
 		}
 	}
 
-	return action, cfg, nil
+	if err := validateConfig(&cfg); err != nil {
+		return ActionName(action), cfg, err
+	}
+	return ActionName(action), cfg, nil
 }
 
-func applyEnvDefaults(cfg *Config) {
+func applyEnvDefaults(cfg *Config) error {
 	env := func(key, fallback string) string {
 		if v := os.Getenv(key); v != "" {
 			return v
 		}
 		return fallback
 	}
-	cfg.Forge = env("RINCON_FORGE", cfg.Forge)
+	cfg.Forge = ForgeKey(env("RINCON_FORGE", cfg.Forge.String()))
 	cfg.Host = env("RINCON_HOST", cfg.Host)
-	cfg.CLI = env("RINCON_CLI", cfg.CLI)
-	cfg.Artifact = env("RINCON_ARTIFACT", cfg.Artifact)
+	cfg.CLI = CLIName(env("RINCON_CLI", cfg.CLI.String()))
+	if v := env("RINCON_ARTIFACT", cfg.Artifact.String()); v != "" {
+		kind, err := ParseArtifactKind(v)
+		if err != nil {
+			return err
+		}
+		cfg.Artifact = kind
+	}
 	cfg.Repo = env("RINCON_REPO", cfg.Repo)
 	cfg.Title = env("RINCON_TITLE", cfg.Title)
 	cfg.Body = env("RINCON_BODY", cfg.Body)
 	cfg.CommentBody = env("RINCON_COMMENT_BODY", cfg.CommentBody)
 	cfg.BaseBranch = env("RINCON_BASE_BRANCH", cfg.BaseBranch)
 	cfg.HeadBranch = env("RINCON_HEAD_BRANCH", cfg.HeadBranch)
-	cfg.State = env("RINCON_STATE", cfg.State)
+	if v := env("RINCON_STATE", cfg.State.String()); v != "" {
+		state, err := ParseStateKind(v)
+		if err != nil {
+			return err
+		}
+		cfg.State = state
+	}
 	cfg.ID = env("RINCON_ID", cfg.ID)
 	cfg.Label = env("RINCON_LABEL", cfg.Label)
 	cfg.Marker = env("RINCON_MARKER", cfg.Marker)
@@ -184,8 +229,13 @@ func applyEnvDefaults(cfg *Config) {
 	cfg.Remove = env("RINCON_REMOVE", cfg.Remove)
 	cfg.Task = env("RINCON_RUN_TASK", cfg.Task)
 	cfg.Model = env("RINCON_RUN_MODEL", cfg.Model)
-	cfg.Mode = env("RINCON_RUN_MODE", cfg.Mode)
-	cfg.Harness = env("RINCON_RUN_HARNESS", cfg.Harness)
+	if v := env("RINCON_RUN_MODE", cfg.Mode.String()); v != "" {
+		mode, err := ParseRunMode(v)
+		if err != nil {
+			return err
+		}
+		cfg.Mode = mode
+	}
 	cfg.WorkItemID = env("RINCON_RUN_WORK_ITEM_ID", cfg.WorkItemID)
 	cfg.RepoPath = env("RINCON_RUN_REPO_PATH", cfg.RepoPath)
 	cfg.OutcomeDir = env("RINCON_OUTCOME_DIR", cfg.OutcomeDir)
@@ -205,18 +255,23 @@ func applyEnvDefaults(cfg *Config) {
 			cfg.Timeout = n
 		}
 	}
+	return nil
 }
 
 func setConfigField(cfg *Config, key, val string) error {
 	switch key {
 	case "forge":
-		cfg.Forge = val
-	case "host":
+		cfg.Forge = ForgeKey(val)
+	case "host", "hostname":
 		cfg.Host = val
 	case "cli":
-		cfg.CLI = val
+		cfg.CLI = CLIName(val)
 	case "artifact":
-		cfg.Artifact = val
+		kind, err := ParseArtifactKind(val)
+		if err != nil {
+			return err
+		}
+		cfg.Artifact = kind
 	case "repo":
 		cfg.Repo = val
 	case "title":
@@ -230,11 +285,15 @@ func setConfigField(cfg *Config, key, val string) error {
 	case "head_branch":
 		cfg.HeadBranch = val
 	case "state":
-		cfg.State = val
+		state, err := ParseStateKind(val)
+		if err != nil {
+			return err
+		}
+		cfg.State = state
 	case "limit":
 		n, err := strconv.Atoi(val)
 		if err != nil {
-			return &FatalError{Code: FatalBadArg, Message: fmt.Sprintf("limit=%s is not a number", val)}
+			return FatalBadArg.With(fmt.Sprintf("limit=%s is not a number", val))
 		}
 		cfg.Limit = n
 	case "id":
@@ -242,7 +301,7 @@ func setConfigField(cfg *Config, key, val string) error {
 	case "dry_run":
 		n, err := strconv.Atoi(val)
 		if err != nil {
-			return &FatalError{Code: FatalBadArg, Message: fmt.Sprintf("dry_run=%s is not a number", val)}
+			return FatalBadArg.With(fmt.Sprintf("dry_run=%s is not a number", val))
 		}
 		cfg.DryRun = n
 	case "label":
@@ -258,13 +317,15 @@ func setConfigField(cfg *Config, key, val string) error {
 	case "model":
 		cfg.Model = val
 	case "mode":
-		cfg.Mode = val
-	case "harness":
-		cfg.Harness = val
+		mode, err := ParseRunMode(val)
+		if err != nil {
+			return err
+		}
+		cfg.Mode = mode
 	case "timeout":
 		n, err := strconv.Atoi(val)
 		if err != nil {
-			return &FatalError{Code: FatalBadArg, Message: fmt.Sprintf("timeout=%s is not a number", val)}
+			return FatalBadArg.With(fmt.Sprintf("timeout=%s is not a number", val))
 		}
 		cfg.Timeout = n
 	case "work_item_id":
@@ -275,11 +336,25 @@ func setConfigField(cfg *Config, key, val string) error {
 		cfg.OutcomeDir = val
 	case "value":
 		cfg.Value = val
+	case "filter":
+		cfg.Filter = val
+	case "harness":
+		cfg.Harness = val
+	case "name":
+		cfg.Capability = val
+	case "file":
+		cfg.File = val
+	case "files":
+		cfg.Files = val
+	case "diff_base":
+		cfg.DiffBase = val
+	case "diff_head":
+		cfg.DiffHead = val
 	default:
 		if IsWord(key) {
-			return &FatalError{Code: FatalBadArg, Message: fmt.Sprintf("setting=%s=%s", key, val)}
+			return FatalBadArg.With(fmt.Sprintf("setting=%s=%s", key, val))
 		}
-		return &FatalError{Code: FatalBadArg, Message: fmt.Sprintf("setting=%s=%s", key, val)}
+		return FatalBadArg.With(fmt.Sprintf("setting=%s=%s", key, val))
 	}
 	return nil
 }

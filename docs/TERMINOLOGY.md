@@ -1,5 +1,31 @@
 # Terminology
 
+## Sync vs Async
+
+**Sync** (synchronous) describes the interactive pairing mode used by tools
+like Claude Code, Codex, and Cursor. The human and agent work together in a
+tight loop. The human waits while the agent thinks, generates, and iterates.
+Agent throughput is human-scale — fast at some things, slow at others, netting
+out to roughly the speed of a competent human. The human is blocked during
+agent work.
+
+**Async** (asynchronous) describes Rincon's delegation mode. The same
+human-scale throughput, decoupled from human attention. Tasks run on schedule.
+The human reviews outcomes, not processes. Rate limits are retried next cycle.
+Free tiers become viable because patience costs nothing.
+
+The throughput is the same. The difference is whether the human is waiting.
+
+## Delegation
+
+Delegation is Rincon's core interaction pattern. The human defines a task,
+assigns a schedule, and the agent executes asynchronously. This is analogous to
+delegating to a remote team in a different timezone: write the brief, they work
+while you sleep, you review in the morning.
+
+Delegation is not automation. Automation implies deterministic, high-speed
+execution. Delegation implies judgment, adaptability, and human-scale pacing.
+
 ## Forge
 
 A `forge` is the repository-hosting family or named service Rincon targets.
@@ -8,9 +34,8 @@ Examples:
 
 - `github`
 - `gitlab`
-- `gitea`
-- `forgejo`
 - `codeberg`
+- `gitea`
 
 For the prototype, a forge selects defaults for `host` and `cli`.
 
@@ -63,10 +88,9 @@ Examples:
 - `gitlab.com`
 - `codeberg.org`
 - `gitlab.example.com`
-- `forgejo.example.com`
 
 Hosted forges can supply a default host. Self-hosted families such as Gitea
-and Forgejo generally require `host=` to be set explicitly.
+generally require `host=` to be set explicitly.
 
 ## CLI
 
@@ -81,6 +105,17 @@ Examples:
 
 Rincon's prototype targets major CLIs first. The internal adapter is the
 implementation for a resolved `(forge, cli)` pair.
+
+## Actions
+
+Every Rincon command is a flat action name followed by optional `key=value`
+arguments:
+
+```
+rincon <action> [key=value ...]
+```
+
+The only positional sugar is `run check` which normalizes to `run_check`.
 
 ## Verification Actions
 
@@ -140,7 +175,80 @@ Operations on artifacts: `create`, `list`, `read`, `update`, `comment`,
 ## Harness
 
 The `harness` is the bounded agent execution subsystem. It composes prompts,
-invokes an agent backend (codex, aider, etc.), and produces structured outcomes.
+invokes an agent command configured in `.rincon.toml`, and produces structured
+outcomes.
+
+## Enum Inventory
+
+These are the values in Rincon that behave like enums, or are close enough that
+they influence code shape. The important split is between true bounded sets and
+free-form strings that only look enum-like because they appear in CLI syntax.
+
+### Strong Enum Candidates (typed as Go named string types)
+
+These have closed value sets used in control flow and are represented as named
+string types.
+
+| Term | Go type | Values |
+|---|---|---|
+| `artifact` | `ArtifactKind` | `issue`, `pull_request` |
+| `state` | `StateKind` | `open`, `closed`, `all` |
+| `mode` | `RunMode` | `dev`, `run`, `research` |
+| ~~`harness`~~ | ~~`HarnessName`~~ | removed; harness is now config-driven |
+| `action` | `ActionName` | flat command vocabulary (see below) |
+| `cli` | `CLIName` | `gh`, `glab`, `fj`, `tea` |
+| `forge` | `ForgeKey` | registry-backed, any key in `forges.config` |
+| `fatal error code` | `FatalCode` | `FATAL_ERROR_BAD_ARG`, `FATAL_ERROR_UNSUPPORTED`, `FATAL_ERROR_MISSING`, `FATAL_ERROR_UNAVAILABLE`, `FATAL_ERROR_NOT_FOUND`, `FATAL_ERROR_BAD_RESPONSE` |
+
+### Action Vocabulary
+
+All actions are flat names dispatched through a single `actionHandlers` map.
+Parseable via `key=value` arguments through `ParseArgs`.
+
+**Local checks:** `tools`, `diagnostics`
+
+**Forge queries and management:** `forge`, `enable_forge`, `disable_forge`
+
+**App lifecycle:** `start_over`, `setup_wizard`, `ensure_setup`, `mint_token`,
+`shell`, `token`
+
+**Artifact operations:** `list_repos`, `list`, `create`, `comment`, `read`,
+`select`, `update`, `label`, `close`, `reopen`
+
+**Verification:** `verify_auth`, `verify_git`, `verify_repo`, `verify_label`,
+`verify_all`
+
+**Harness:** `run`, `run_check`
+
+### Registry-Backed Types
+
+| Term | Values | Notes |
+|---|---|---|
+| `forge` | `github`, `gitlab`, `codeberg`, `gitea`, plus any keys in embedded metadata | source of truth is `forges.config` |
+| `forge field` | `hostname`, `name`, `cli` | internal metadata field selector (`FieldName`) |
+
+### Borderline, Usually Not Enums
+
+These show up in CLI arguments and routing logic, but they should stay plain
+strings unless a concrete bug or design pressure appears.
+
+| Term | Examples | Why not an enum |
+|---|---|---|
+| `host` | `github.com`, `gitlab.com`, `codeberg.org` | open-ended, self-hosted, user-supplied |
+| `repo` | `OWNER/REPO` | repository identity, not a bounded category |
+| `label` | `rincon`, `bug`, `triage` | user-defined taxonomy |
+| `model` | `claude-sonnet`, `gpt-4.1`, future names | provider-driven and open-ended |
+| `branch` | `main`, `feature/foo` | user-controlled git refs |
+| `filter` | `enabled` | query modifier, may grow |
+| `token` / `value` | secrets and credentials | payload, not a category |
+
+### Remaining Untyped Candidates
+
+These are accepted enum candidates that are still plain strings today.
+
+| Term | Values | Notes |
+|---|---|---|
+| `harness outcome status` | `success`, `timeout`, `retryable_failure` | no control flow yet |
 
 ## Current Policy
 
@@ -150,7 +258,6 @@ Current default mappings are:
 - `gitlab` -> `gitlab.com` + `glab`
 - `codeberg` -> `codeberg.org` + `fj`
 - `gitea` -> `gitea.com` + `tea`
-- `forgejo` -> explicit `host=` and a compatible CLI
 
 For GitHub via `gh`, Rincon currently uses:
 

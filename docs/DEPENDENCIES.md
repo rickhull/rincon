@@ -41,8 +41,8 @@ Examples:
 - `glab`
 - `fj`
 - `tea`
-- `aider`
 - `codex`
+- `pi`
 - `gemini`
 - provider CLIs
 - provider API keys
@@ -59,9 +59,7 @@ route. For example:
 - GitLab artifact operations require `glab`
 - Codeberg artifact operations require `fj`
 - Gitea-compatible operations require `tea`
-- `harness=aider` requires `aider`
-- `harness=codex` requires `codex`
-- `harness=gemini` would require the relevant Gemini harness/tooling
+- `[harness]` in `.rincon.toml` requires the named command on PATH
 
 ## Runtime Behavior
 
@@ -84,8 +82,8 @@ route requires forge=gitlab cli=glab
 ```
 
 ```text
-missing harness: aider
-run requires harness=aider
+missing harness: codex
+[harness.codex].command not found on PATH
 ```
 
 ```text
@@ -143,8 +141,8 @@ Do not include optional runtime tools:
 - `glab`
 - `fj`
 - `tea`
-- `aider`
 - `codex`
+- `pi`
 - `gemini`
 
 The absence of these tools from `.mise.toml` is intentional. It prevents a
@@ -233,8 +231,8 @@ Recommended action:
 
 Current state:
 
-- Rincon has `aider` and `codex` backend code
-- future harnesses may include `gemini`
+- Rincon has a generic runner that reads harness config from `.rincon.toml`
+- supported harnesses include pi, codex, and others via TOML config
 
 Assessment:
 

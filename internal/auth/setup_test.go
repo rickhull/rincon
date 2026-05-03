@@ -17,7 +17,6 @@ func setupTestConfig(t *testing.T) string {
 	cfgPath := filepath.Join(dir, "rincon.config")
 	t.Setenv("RINCON_ENV_FILE", cfgPath)
 	t.Setenv("RINCON_GH_APP_PEM_FILE", filepath.Join(dir, "rincon.pem"))
-	t.Setenv("RINCON_ROOT", "/nonexistent")
 	return dir
 }
 

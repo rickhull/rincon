@@ -1,3 +1,5 @@
+//go:build integration
+
 package rincon
 
 import (
@@ -66,7 +68,7 @@ func initClient(t *testing.T) *Client {
 	if _, err := os.Stat(c.BinPath); err != nil {
 		t.Fatalf("rincon binary not found at %s: %v", c.BinPath, err)
 	}
-	return c.WithEnv("RINCON_ROOT=" + rinconRepoRoot)
+	return c
 }
 
 // --- Local-only tests ---
@@ -107,6 +109,42 @@ func TestBadKey(t *testing.T) {
 	}
 }
 
+func TestTokenStoresCLIValue(t *testing.T) {
+	c := initClient(t)
+	cfgDir := t.TempDir()
+	envFile := filepath.Join(cfgDir, "rincon.config")
+	if err := os.WriteFile(envFile, []byte(""), 0600); err != nil {
+		t.Fatalf("seed env file: %v", err)
+	}
+	r := c.WithEnv("RINCON_ENV_FILE="+envFile).Run("token", "cli=glab", "value=secret-token")
+	if r.ExitCode != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", r.ExitCode, r.Stderr)
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatalf("read env file: %v", err)
+	}
+	if !strings.Contains(string(data), "GITLAB_TOKEN=secret-token") {
+		t.Fatalf("expected GITLAB_TOKEN in config, got: %s", data)
+	}
+}
+
+func TestAuthTokenRequiresGitHubConfig(t *testing.T) {
+	c := initClient(t)
+	cfgDir := t.TempDir()
+	envFile := filepath.Join(cfgDir, "rincon.config")
+	if err := os.WriteFile(envFile, []byte(""), 0600); err != nil {
+		t.Fatalf("seed env file: %v", err)
+	}
+	r := c.WithEnv("RINCON_ENV_FILE="+envFile).Run("token")
+	if r.ExitCode != 1 {
+		t.Fatalf("expected exit 1, got %d", r.ExitCode)
+	}
+	if !strings.Contains(r.Stderr, "usage:") {
+		t.Fatalf("expected usage error, got: %s", r.Stderr)
+	}
+}
+
 func TestTools(t *testing.T) {
 	c := initClient(t)
 	r := c.Run("tools")
@@ -134,12 +172,12 @@ func TestDiagnostics(t *testing.T) {
 
 func TestForgeCommand(t *testing.T) {
 	c := initClient(t)
-	r := c.Run("forge", "github.cli")
+	r := c.Run("forge", "forge=github")
 	if r.ExitCode != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", r.ExitCode, r.Stderr)
 	}
-	if strings.TrimSpace(r.Stdout) != "gh" {
-		t.Fatalf("expected gh, got: %s", r.Stdout)
+	if !strings.Contains(r.Stdout, "github.cli=gh") {
+		t.Fatalf("expected github.cli=gh, got: %s", r.Stdout)
 	}
 }
 

@@ -9,7 +9,103 @@ import (
 	"strings"
 
 	"github.com/rickhull/rincon/internal/cli"
+	"github.com/rickhull/rincon/internal/forge"
+	"github.com/rickhull/rincon/internal/git"
 )
+
+// RemoteInfo holds parsed git remote data and any matched forge metadata.
+type RemoteInfo struct {
+	Remote   string
+	URL      string
+	Hostname string
+	Repo     string
+	Forge    forge.Metadata
+	Known    bool
+}
+
+// remotePriority is the ordered list of remote names used by SelectForge.
+// Earlier entries win. Names not in this list rank below all listed names,
+// ordered by their natural position in git's output.
+//
+// Rationale:
+//
+//	rincon   — explicit rincon-designated remote; unambiguous intent
+//	origin   — git's conventional primary remote; overwhelmingly common
+//	upstream — standard name for a fork's source (GitHub/GitLab fork workflows)
+//	main     — used as a primary remote name in some centralized workflows
+//	central  — centralized VCS migration convention
+//	master   — rare as a remote name but occasionally appears
+var remotePriority = []string{
+	"rincon",
+	"origin",
+	"upstream",
+	"main",
+	"central",
+	"master",
+}
+
+// DetectForge scans all git remotes and returns those that match a known forge
+// in the order git reports them. Use SelectForge to pick the best candidate
+// when multiple are returned.
+//
+// Callers should inspect the length of the result:
+//
+//	0  — no known forge detected; manual configuration required
+//	1  — unambiguous; use candidates[0]
+//	>1 — multiple matches; pass to SelectForge
+func DetectForge() ([]RemoteInfo, error) {
+	names, err := git.Remotes()
+	if err != nil {
+		return nil, err
+	}
+	var candidates []RemoteInfo
+	for _, name := range names {
+		if info := AnalyzeRemote(name); info.Known {
+			candidates = append(candidates, info)
+		}
+	}
+	return candidates, nil
+}
+
+// SelectForge picks the best candidate from a non-empty list of known-forge
+// remotes using remotePriority. The first remote whose name appears earliest
+// in the priority list wins. If no remote name is in the list, the first
+// candidate is returned.
+//
+// Returns nil only when candidates is empty.
+func SelectForge(candidates []RemoteInfo) *RemoteInfo {
+	if len(candidates) == 0 {
+		return nil
+	}
+	for _, name := range remotePriority {
+		for i := range candidates {
+			if candidates[i].Remote == name {
+				return &candidates[i]
+			}
+		}
+	}
+	return &candidates[0]
+}
+
+// AnalyzeRemote fetches the URL for the named remote and resolves it against
+// known forges.
+func AnalyzeRemote(name string) RemoteInfo {
+	info := RemoteInfo{Remote: name}
+	url, err := git.RemoteURL(name)
+	if err != nil {
+		return info
+	}
+	info.URL = url
+	info.Hostname, info.Repo = git.ParseRemoteURL(url)
+	if info.Hostname == "" {
+		return info
+	}
+	if m, ok, err := forge.LookupHostname(info.Hostname); err == nil && ok {
+		info.Forge = m
+		info.Known = true
+	}
+	return info
+}
 
 func CmdPath(tool string) string {
 	p, err := exec.LookPath(tool)
@@ -59,18 +155,15 @@ func PrintDiagnostics(w io.Writer, cfg *cli.Config) {
 	unitDir := filepath.Join(xdgHome, "systemd", "user")
 	adapterPath := ""
 	if cfg.CLI != "" {
-		adapterPath = "bin/" + cfg.CLI + ".sh"
+		adapterPath = "bin/" + cfg.CLI.String() + ".sh"
 	}
-
-	rinconRoot := os.Getenv("RINCON_ROOT")
 
 	fmt.Fprintln(w, "Rincon Diagnostics")
 	fmt.Fprintln(w, "")
 	fmt.Fprintf(w, "user: %s\n", userName)
-	fmt.Fprintf(w, "rincon_root: %s\n", rinconRoot)
-	fmt.Fprintf(w, "forge: %s\n", cfg.Forge)
+	fmt.Fprintf(w, "forge: %s\n", cfg.Forge.String())
 	fmt.Fprintf(w, "host: %s\n", cfg.Host)
-	fmt.Fprintf(w, "cli: %s\n", cfg.CLI)
+	fmt.Fprintf(w, "cli: %s\n", cfg.CLI.String())
 	fmt.Fprintln(w, "")
 
 	fmt.Fprintln(w, "[paths]")
@@ -125,6 +218,23 @@ func PrintDiagnostics(w io.Writer, cfg *cli.Config) {
 		}
 	} else {
 		fmt.Fprintln(w, "linger_enabled: loginctl-missing")
+	}
+	fmt.Fprintln(w, "")
+
+	fmt.Fprintln(w, "[git]")
+	remote := AnalyzeRemote("origin")
+	if remote.URL == "" {
+		fmt.Fprintln(w, "origin: not found")
+	} else {
+		fmt.Fprintf(w, "origin: %s\n", remote.URL)
+		fmt.Fprintf(w, "origin.hostname: %s\n", remote.Hostname)
+		fmt.Fprintf(w, "origin.repo: %s\n", remote.Repo)
+		if remote.Known {
+			fmt.Fprintf(w, "origin.forge: %s\n", remote.Forge.Key)
+			fmt.Fprintf(w, "origin.cli: %s\n", remote.Forge.CLI)
+		} else {
+			fmt.Fprintln(w, "origin.forge: unknown")
+		}
 	}
 	fmt.Fprintln(w, "")
 

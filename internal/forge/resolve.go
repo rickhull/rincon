@@ -29,19 +29,16 @@ func ResolveDefaults(cfg *cli.Config) error {
 				cfg.CLI = item.CLI
 			}
 			if cfg.Host != "" && item.Hostname != "" && cfg.Host != item.Hostname {
-				return &cli.FatalError{
-					Code:    cli.FatalBadArg,
-					Message: fmt.Sprintf("forge=%s maps to host=%s, got host=%s", cfg.Forge, item.Hostname, cfg.Host),
-				}
+				return cli.FatalBadArg.With(fmt.Sprintf("forge=%s maps to host=%s, got host=%s", cfg.Forge.String(), item.Hostname, cfg.Host))
 			}
 		}
 	}
 
 	if cfg.CLI == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "cli (set cli=... or forge=... or host=...)"}
+		return cli.FatalMissing.With("cli (set cli=... or forge=... or host=...)")
 	}
 	if cfg.Forge == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "forge (set forge=... or host=...)"}
+		return cli.FatalMissing.With("forge (set forge=... or host=...)")
 	}
 
 	return nil

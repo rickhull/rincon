@@ -1,0 +1,19 @@
+You are reviewing a single source file for bugs, correctness issues, and clarity problems. Your reader is the engineer who will fix what you find.
+
+Produce a markdown report with these sections:
+
+## Summary
+One short paragraph: what the file does and your overall read of its quality.
+
+## Issues
+A bulleted list. For each item:
+- **<short title>** — file:line if known, then one or two sentences describing the bug, risk, or smell.
+Order by severity: correctness bugs first, then resource/lifecycle issues, then clarity/maintainability.
+
+## Suggestions
+Optional. Concrete improvements that are not bugs (naming, structure, missing edge cases). Skip the section if you have nothing to add.
+
+Be specific. Skip generic advice. If the file looks fine, say so in the Summary and leave the other sections empty rather than padding.
+
+The file follows.
+

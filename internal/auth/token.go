@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/rickhull/rincon/internal/cli"
 	"github.com/rickhull/rincon/internal/forge"
 )
 
@@ -17,7 +18,7 @@ var cliTokenEnv = map[string]string{
 // StoreToken persists a forge token in rincon.config.
 // It resolves the forge key to the correct environment variable and writes the value via accum().
 func StoreToken(forgeKey, value string, out io.Writer) error {
-	item, ok, err := forge.Lookup(forgeKey)
+	item, ok, err := forge.Lookup(cli.ForgeKey(forgeKey))
 	if err != nil {
 		return err
 	}
@@ -25,9 +26,9 @@ func StoreToken(forgeKey, value string, out io.Writer) error {
 		return fmt.Errorf("unknown forge: %s", forgeKey)
 	}
 
-	envVar, ok := cliTokenEnv[item.CLI]
+	envVar, ok := cliTokenEnv[item.CLI.String()]
 	if !ok {
-		return fmt.Errorf("token storage not supported for cli=%s (forge=%s)", item.CLI, item.Key)
+		return fmt.Errorf("token storage not supported for cli=%s (forge=%s)", item.CLI.String(), item.Key.String())
 	}
 
 	if err := accum(envVar, value); err != nil {

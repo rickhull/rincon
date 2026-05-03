@@ -7,13 +7,13 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.Artifact != "pull_request" {
+	if cfg.Artifact != ArtifactPullRequest {
 		t.Errorf("Artifact = %q, want pull_request", cfg.Artifact)
 	}
 	if cfg.BaseBranch != "main" {
 		t.Errorf("BaseBranch = %q, want main", cfg.BaseBranch)
 	}
-	if cfg.State != "open" {
+	if cfg.State != StateOpen {
 		t.Errorf("State = %q, want open", cfg.State)
 	}
 	if cfg.Limit != 20 {
@@ -31,11 +31,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Model != "claude-sonnet" {
 		t.Errorf("Model = %q, want claude-sonnet", cfg.Model)
 	}
-	if cfg.Mode != "dev" {
+	if cfg.Mode != ModeDev {
 		t.Errorf("Mode = %q, want dev", cfg.Mode)
-	}
-	if cfg.Harness != "aider" {
-		t.Errorf("Harness = %q, want aider", cfg.Harness)
 	}
 	if cfg.Timeout != 900 {
 		t.Errorf("Timeout = %d, want 900", cfg.Timeout)
@@ -68,7 +65,7 @@ func TestParseArgsAllKeys(t *testing.T) {
 		"comment_body=Comment", "base_branch=develop", "head_branch=feature",
 		"state=closed", "limit=10", "id=42", "dry_run=1", "label=bug",
 		"marker=m1", "add=a1", "remove=r1",
-		"task=mytask", "model=gpt4", "mode=run", "harness=claude",
+		"task=mytask", "model=gpt4", "mode=run",
 		"timeout=300", "work_item_id=W1", "repo_path=/tmp/r",
 		"outcome_dir=/tmp/out",
 	}
@@ -81,17 +78,17 @@ func TestParseArgsAllKeys(t *testing.T) {
 	}
 
 	checks := []struct{ got, want string }{
-		{cfg.Forge, "github"},
+		{cfg.Forge.String(), "github"},
 		{cfg.Host, "github.com"},
-		{cfg.CLI, "gh"},
-		{cfg.Artifact, "issue"},
+		{cfg.CLI.String(), "gh"},
+		{cfg.Artifact.String(), "issue"},
 		{cfg.Repo, "OWNER/REPO"},
 		{cfg.Title, "Title"},
 		{cfg.Body, "Body"},
 		{cfg.CommentBody, "Comment"},
 		{cfg.BaseBranch, "develop"},
 		{cfg.HeadBranch, "feature"},
-		{cfg.State, "closed"},
+		{cfg.State.String(), "closed"},
 		{cfg.ID, "42"},
 		{cfg.Label, "bug"},
 		{cfg.Marker, "m1"},
@@ -99,8 +96,7 @@ func TestParseArgsAllKeys(t *testing.T) {
 		{cfg.Remove, "r1"},
 		{cfg.Task, "mytask"},
 		{cfg.Model, "gpt4"},
-		{cfg.Mode, "run"},
-		{cfg.Harness, "claude"},
+		{cfg.Mode.String(), "run"},
 		{cfg.WorkItemID, "W1"},
 		{cfg.RepoPath, "/tmp/r"},
 		{cfg.OutcomeDir, "/tmp/out"},
@@ -138,6 +134,40 @@ func TestParseArgsBadKey(t *testing.T) {
 	}
 }
 
+func TestParseArgsBadNumbers(t *testing.T) {
+	cases := []string{"limit=abc", "dry_run=abc", "timeout=abc"}
+	for _, arg := range cases {
+		_, _, err := ParseArgs([]string{"create", arg})
+		if err == nil {
+			t.Fatalf("expected error for %s", arg)
+		}
+		fe, ok := err.(*FatalError)
+		if !ok {
+			t.Fatalf("expected FatalError for %s, got %T", arg, err)
+		}
+		if fe.Code != FatalBadArg {
+			t.Fatalf("code = %q, want %q for %s", fe.Code, FatalBadArg, arg)
+		}
+	}
+}
+
+func TestParseArgsBadEnums(t *testing.T) {
+	cases := []string{"artifact=bogus", "state=bogus", "mode=bogus"}
+	for _, arg := range cases {
+		_, _, err := ParseArgs([]string{"create", arg})
+		if err == nil {
+			t.Fatalf("expected error for %s", arg)
+		}
+		fe, ok := err.(*FatalError)
+		if !ok {
+			t.Fatalf("expected FatalError for %s, got %T", arg, err)
+		}
+		if fe.Code != FatalUnsupported {
+			t.Fatalf("code = %q, want %q for %s", fe.Code, FatalUnsupported, arg)
+		}
+	}
+}
+
 func TestParseArgsNonKeyValueBreaks(t *testing.T) {
 	// Non-key=value token stops parsing, matching shell 'break' behavior
 	action, cfg, err := ParseArgs([]string{"create", "forge=github", "plainarg", "repo=X/Y"})
@@ -153,6 +183,41 @@ func TestParseArgsNonKeyValueBreaks(t *testing.T) {
 	// repo=X/Y should NOT be set because plainarg stopped parsing
 	if cfg.Repo != "" {
 		t.Errorf("Repo = %q, want empty (past break)", cfg.Repo)
+	}
+}
+
+func TestParseArgsDoAction(t *testing.T) {
+	action, cfg, err := ParseArgs([]string{
+		"do", "name=review_file", "file=internal/adapter/gh.go",
+		"diff_base=main", "diff_head=HEAD", "harness=llm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != "do" {
+		t.Errorf("action=%q, want do", action)
+	}
+	if cfg.Capability != "review_file" {
+		t.Errorf("Capability=%q, want review_file", cfg.Capability)
+	}
+	if cfg.File != "internal/adapter/gh.go" {
+		t.Errorf("File=%q", cfg.File)
+	}
+	if cfg.DiffBase != "main" || cfg.DiffHead != "HEAD" {
+		t.Errorf("DiffBase=%q DiffHead=%q", cfg.DiffBase, cfg.DiffHead)
+	}
+	if cfg.Harness != "llm" {
+		t.Errorf("Harness=%q, want llm", cfg.Harness)
+	}
+}
+
+func TestParseArgsDoFiles(t *testing.T) {
+	_, cfg, err := ParseArgs([]string{"do", "name=doc_vs_code", "files=a.md,b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Files != "a.md,b.go" {
+		t.Errorf("Files=%q", cfg.Files)
 	}
 }
 
@@ -177,6 +242,7 @@ func TestUsageContainsActions(t *testing.T) {
 		"verify_label", "verify_all",
 		"run",
 		"run check",
+		"do",
 	}
 	for _, a := range actions {
 		if !strings.Contains(u, a) {

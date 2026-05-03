@@ -1,0 +1,47 @@
+# Default harness invocation catalog. Embedded in the rincon binary.
+# Per-repo overrides go in .rincon.toml as [harness.<name>] blocks; an
+# override replaces the embedded entry wholesale (no field-level merge).
+#
+# Brace tokens are substituted at exec time:
+#   {prompt_file}    path to the composed prompt
+#   {repo_path}      working directory of the repo
+#   {codex_sandbox}  workspace-write or workspace-read, derived from the
+#                    capability's Tools field
+#   {pi_tools}       comma-joined Tools list
+#   {llm_model}      model name from cli.Config.Model
+
+[harness.claude]
+command         = "claude"
+args            = ["--print", "--dangerously-skip-permissions", "{prompt_file}"]
+timeout_seconds = 1800
+
+[harness.codex]
+command         = "codex"
+args            = [
+  "exec", "--ephemeral",
+  "--config", 'ask_for_approval="never"',
+  "--sandbox", "{codex_sandbox}",
+  "{prompt_file}",
+]
+timeout_seconds = 1800
+
+[harness.gemini]
+command         = "gemini"
+args            = ["--yolo", "--prompt-file", "{prompt_file}"]
+timeout_seconds = 1800
+
+[harness.opencode]
+command         = "opencode"
+args            = ["run", "--dangerously-skip-permissions", "{prompt_file}"]
+timeout_seconds = 1800
+
+[harness.pi]
+command         = "pi"
+args            = ["--no-session", "--print", "--tools", "{pi_tools}", "{prompt_file}"]
+timeout_seconds = 600
+
+[harness.llm]
+command         = "llm"
+args            = ["--model", "{llm_model}"]
+stdin_from      = "prompt"
+timeout_seconds = 300

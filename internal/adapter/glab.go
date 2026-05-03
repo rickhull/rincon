@@ -1,24 +1,18 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/rickhull/rincon/internal/cli"
 )
 
 type GLabAdapter struct {
-	Config *cli.Config
-	Runner Runner
+	baseAdapter
 }
 
 func NewGLabAdapter(cfg *cli.Config, runner Runner) *GLabAdapter {
-	if runner == nil {
-		runner = ExecRunner{}
-	}
-	return &GLabAdapter{Config: cfg, Runner: runner}
+	return &GLabAdapter{baseAdapter: newBaseAdapter(cfg, runner)}
 }
 
 func (a *GLabAdapter) RepoSelector() string {
@@ -31,58 +25,19 @@ func (a *GLabAdapter) RepoSelector() string {
 
 func (a *GLabAdapter) ArtifactSubcommand() (string, error) {
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return "mr", nil
-	case "issue":
+	case cli.ArtifactIssue:
 		return "issue", nil
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
-}
-
-func (a *GLabAdapter) MarkerText() string {
-	if a.Config.Marker != "" {
-		return a.Config.Marker
-	}
-	return fmt.Sprintf("<!-- rincon: forge=%s host=%s cli=%s artifact=%s -->",
-		a.Config.Forge, a.Config.Host, a.Config.CLI, a.Config.Artifact)
-}
-
-func (a *GLabAdapter) BodyWithMarker() string {
-	marker := a.MarkerText()
-	if a.Config.Body != "" {
-		return a.Config.Body + "\n\n" + marker
-	}
-	return marker
-}
-
-func (a *GLabAdapter) requireRepo() error {
-	if a.Config.Repo == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "repo"}
-	}
-	return nil
-}
-
-func (a *GLabAdapter) requireID() error {
-	if a.Config.ID == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "id"}
-	}
-	return nil
 }
 
 // glab runs the glab CLI and returns combined output on failure, trimmed stdout on success.
-func (a *GLabAdapter) glab(args ...string) (string, error) {
-	res, err := a.Runner.Run(context.Background(), "glab", args...)
-	if err != nil {
-		return res.Stdout + res.Stderr, err
-	}
-	if res.ExitCode != 0 {
-		return res.Stdout + res.Stderr, fmt.Errorf("glab exited %d", res.ExitCode)
-	}
-	return strings.TrimRight(res.Stdout, "\n"), nil
-}
+func (a *GLabAdapter) glab(args ...string) (string, error) { return a.runCLI("glab", args...) }
 
-func (a *GLabAdapter) Read() (map[string]any, error) {
+func (a *GLabAdapter) Read() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -104,10 +59,10 @@ func (a *GLabAdapter) Read() (map[string]any, error) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		return nil, fmt.Errorf("json parse: %w", err)
 	}
-	return result, nil
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, result), nil
 }
 
-func (a *GLabAdapter) List() ([]map[string]any, error) {
+func (a *GLabAdapter) List() ([]Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -120,9 +75,9 @@ func (a *GLabAdapter) List() ([]map[string]any, error) {
 	args := []string{subcmd, "list", "--repo", repoArg, "--per-page", fmt.Sprintf("%d", a.Config.Limit), "--output", "json"}
 
 	switch a.Config.State {
-	case "closed":
+	case cli.StateClosed:
 		args = append(args, "--closed")
-	case "all":
+	case cli.StateAll:
 		args = append(args, "--all")
 	}
 
@@ -139,10 +94,10 @@ func (a *GLabAdapter) List() ([]map[string]any, error) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		return nil, fmt.Errorf("json parse: %w", err)
 	}
-	return result, nil
+	return artifactSliceFromMaps(a.Config.Artifact, a.Config.Repo, result), nil
 }
 
-func (a *GLabAdapter) Select() (map[string]any, error) {
+func (a *GLabAdapter) Select() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -153,7 +108,7 @@ func (a *GLabAdapter) Select() (map[string]any, error) {
 	}
 	state := a.Config.State
 	if state == "" {
-		state = "open"
+		state = cli.StateOpen
 	}
 	limit := a.Config.Limit
 	if limit == 0 {
@@ -165,9 +120,9 @@ func (a *GLabAdapter) Select() (map[string]any, error) {
 		"--label", label,
 		"--output", "json"}
 
-	if state == "closed" {
+	if state == cli.StateClosed {
 		args = append(args, "--closed")
-	} else if state == "all" {
+	} else if state == cli.StateAll {
 		args = append(args, "--all")
 	}
 
@@ -193,25 +148,7 @@ func (a *GLabAdapter) Select() (map[string]any, error) {
 		}
 	}
 
-	result := map[string]any{
-		"id":    oldest["iid"],
-		"title": oldest["title"],
-		"body":  oldest["description"],
-		"url":   oldest["web_url"],
-		"repo":  a.Config.Repo,
-	}
-	if labels, ok := oldest["labels"].([]any); ok {
-		names := make([]string, 0, len(labels))
-		for _, l := range labels {
-			if m, ok := l.(map[string]any); ok {
-				if n, ok := m["name"].(string); ok {
-					names = append(names, n)
-				}
-			}
-		}
-		result["labels"] = names
-	}
-	return result, nil
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, oldest), nil
 }
 
 func (a *GLabAdapter) Create() (string, error) {
@@ -219,19 +156,19 @@ func (a *GLabAdapter) Create() (string, error) {
 		return "", err
 	}
 	if a.Config.Title == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "title"}
+		return "", cli.FatalMissing.With("title")
 	}
 	if a.Config.Body == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "body"}
+		return "", cli.FatalMissing.With("body")
 	}
 
 	effectiveBody := a.BodyWithMarker()
 	repoArg := a.RepoSelector()
 
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		if a.Config.HeadBranch == "" {
-			return "", &cli.FatalError{Code: cli.FatalMissing, Message: "head_branch"}
+			return "", cli.FatalMissing.With("head_branch")
 		}
 		args := []string{"mr", "create", "--repo", repoArg,
 			"--target-branch", a.Config.BaseBranch, "--source-branch", a.Config.HeadBranch,
@@ -241,7 +178,7 @@ func (a *GLabAdapter) Create() (string, error) {
 		}
 		return a.glab(args...)
 
-	case "issue":
+	case cli.ArtifactIssue:
 		args := []string{"issue", "create", "--repo", repoArg,
 			"--title", a.Config.Title, "--description", effectiveBody, "--yes"}
 		if a.Config.Label != "" {
@@ -250,7 +187,7 @@ func (a *GLabAdapter) Create() (string, error) {
 		return a.glab(args...)
 
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
 }
 
@@ -262,7 +199,7 @@ func (a *GLabAdapter) Comment() (string, error) {
 		return "", err
 	}
 	if a.Config.CommentBody == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "comment_body"}
+		return "", cli.FatalMissing.With("comment_body")
 	}
 	subcmd, err := a.ArtifactSubcommand()
 	if err != nil {
@@ -276,7 +213,7 @@ func (a *GLabAdapter) Comment() (string, error) {
 	case "mr":
 		return a.glab("mr", "note", "create", a.Config.ID, "--repo", repoArg, "--message", a.Config.CommentBody)
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "subcommand=" + subcmd}
+		return "", cli.FatalUnsupported.With("subcommand=" + subcmd)
 	}
 }
 
@@ -362,11 +299,25 @@ func (a *GLabAdapter) Reopen() error {
 	return err
 }
 
+func (a *GLabAdapter) CreateLabel() error {
+	if err := a.requireRepo(); err != nil {
+		return err
+	}
+	label := a.Config.Label
+	if label == "" {
+		label = "rincon"
+	}
+	repoArg := a.RepoSelector()
+	_, err := a.glab("label", "create", "--name", label, "--repo", repoArg, "--color", "#0075ca")
+	return err
+}
+
 func (a *GLabAdapter) Capabilities() Capabilities {
 	return Capabilities{
 		Issues:       true,
 		PullRequests: true,
 		Labels:       true,
+		CreateLabel:  true,
 		Comments:     true,
 		AuthCheck:    true,
 		RepoList:     true,
@@ -378,27 +329,27 @@ func (a *GLabAdapter) DryRunCreate() map[string]any {
 	body := a.BodyWithMarker()
 
 	switch cfg.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return map[string]any{
-			"forge":        cfg.Forge,
-			"host":         cfg.Host,
-			"cli":          cfg.CLI,
-			"artifact":     "pull_request",
-			"action":       "create",
-			"dry_run":      true,
-			"repo":         cfg.Repo,
-			"base_branch":  cfg.BaseBranch,
-			"head_branch":  cfg.HeadBranch,
-			"title":        cfg.Title,
-			"body":         body,
-			"label":        cfg.Label,
+			"forge":       cfg.Forge.String(),
+			"host":        cfg.Host,
+			"cli":         cfg.CLI.String(),
+			"artifact":    cfg.Artifact.String(),
+			"action":      "create",
+			"dry_run":     true,
+			"repo":        cfg.Repo,
+			"base_branch": cfg.BaseBranch,
+			"head_branch": cfg.HeadBranch,
+			"title":       cfg.Title,
+			"body":        body,
+			"label":       cfg.Label,
 		}
 	default:
 		return map[string]any{
-			"forge":    cfg.Forge,
+			"forge":    cfg.Forge.String(),
 			"host":     cfg.Host,
-			"cli":      cfg.CLI,
-			"artifact": "issue",
+			"cli":      cfg.CLI.String(),
+			"artifact": cfg.Artifact.String(),
 			"action":   "create",
 			"dry_run":  true,
 			"repo":     cfg.Repo,
@@ -409,17 +360,3 @@ func (a *GLabAdapter) DryRunCreate() map[string]any {
 	}
 }
 
-func (a *GLabAdapter) DryRunComment() map[string]any {
-	cfg := a.Config
-	return map[string]any{
-		"forge":    cfg.Forge,
-		"host":     cfg.Host,
-		"cli":      cfg.CLI,
-		"artifact": cfg.Artifact,
-		"action":   "comment",
-		"dry_run":  true,
-		"repo":     cfg.Repo,
-		"id":       cfg.ID,
-		"body":     cfg.CommentBody,
-	}
-}

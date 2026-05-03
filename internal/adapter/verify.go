@@ -1,71 +1,21 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/rickhull/rincon/internal/diagnostics"
 )
 
-// capture runs a command via the adapter's Runner and returns (exitCode, stdout, stderr).
-func (a *GHAdapter) capture(name string, args ...string) (int, string, string) {
-	res, err := a.Runner.Run(context.Background(), name, args...)
-	if err != nil {
-		return -1, res.Stdout, res.Stderr
-	}
-	return res.ExitCode, res.Stdout, res.Stderr
+func (a *GHAdapter) StatusBase() StatusBaseReport {
+	return a.baseAdapter.StatusBase(a.RepoSelector())
 }
 
-func (a *GHAdapter) StatusBase() map[string]any {
-	repoPresent := a.Config.Repo != ""
-	repoSel := ""
-	if repoPresent {
-		repoSel = a.RepoSelector()
-	}
-	return map[string]any{
-		"forge":         a.Config.Forge,
-		"host":          a.Config.Host,
-		"cli":           a.Config.CLI,
-		"artifact":      a.Config.Artifact,
-		"action":        "",
-		"repo":          a.Config.Repo,
-		"repo_selector": repoSel,
-		"label":         a.Config.Label,
-		"marker":        a.MarkerText(),
-		"repo_present":  repoPresent,
-	}
+func (a *GHAdapter) StatusTools() StatusToolsReport {
+	return a.baseAdapter.StatusTools("gh", "jq", "git")
 }
 
-func (a *GHAdapter) StatusTools() map[string]any {
-	toolInfo := func(name string) map[string]any {
-		p := diagnostics.CmdPath(name)
-		found := p != ""
-		info := map[string]any{
-			"found": found,
-			"path":  p,
-		}
-		if !found {
-			info["status"] = 127
-			return info
-		}
-		exitCode, out, errStr := a.capture(name, "--version")
-		version := strings.Split(out, "\n")[0]
-		info["status"] = exitCode
-		info["version"] = version
-		info["stderr"] = strings.TrimRight(errStr, "\n")
-		return info
-	}
-
-	return map[string]any{
-		"gh":  toolInfo("gh"),
-		"jq":  toolInfo("jq"),
-		"git": toolInfo("git"),
-	}
-}
-
-func (a *GHAdapter) VerifyAuth() map[string]any {
+func (a *GHAdapter) VerifyAuth() AuthReport {
 	host := a.Config.Host
 	if host == "" {
 		host = "github.com"
@@ -73,12 +23,7 @@ func (a *GHAdapter) VerifyAuth() map[string]any {
 
 	ghPath := diagnostics.CmdPath("gh")
 	if ghPath == "" {
-		return map[string]any{
-			"host":   host,
-			"ok":     false,
-			"status": 127,
-			"error":  "gh not found",
-		}
+		return AuthReport{Host: host, OK: false, Status: 127, Error: "gh not found"}
 	}
 
 	exitCode, _, errStr := a.capture("gh", "auth", "status", "--hostname", host)
@@ -107,68 +52,28 @@ func (a *GHAdapter) VerifyAuth() map[string]any {
 		}
 	}
 
-	return map[string]any{
-		"host":        host,
-		"ok":          exitCode == 0,
-		"status":      exitCode,
-		"active":      active,
-		"token_valid": tokenValid,
-		"account":     account,
-		"stderr":      strings.TrimRight(errStr, "\n"),
+	return AuthReport{
+		Host:       host,
+		OK:         exitCode == 0,
+		Status:     exitCode,
+		Active:     active,
+		TokenValid: tokenValid,
+		Account:    account,
+		Stderr:     strings.TrimRight(errStr, "\n"),
 	}
 }
 
-func (a *GHAdapter) VerifyGit() map[string]any {
-	gitPath := diagnostics.CmdPath("git")
-	if gitPath == "" {
-		return map[string]any{
-			"found":  false,
-			"status": 127,
-			"error":  "git not found",
-		}
-	}
-
-	insideStatus, insideOut, insideErr := a.capture("git", "rev-parse", "--is-inside-work-tree")
-	insideStr := strings.Split(insideOut, "\n")[0]
-
-	branchStatus, branchOut, branchErr := a.capture("git", "branch", "--show-current")
-	originStatus, originOut, originErr := a.capture("git", "remote", "get-url", "origin")
-
-	insideWorkTree := insideStatus == 0 && insideStr == "true"
-
-	return map[string]any{
-		"found":            true,
-		"inside_work_tree": insideWorkTree,
-		"inside_status":    insideStatus,
-		"branch_status":    branchStatus,
-		"origin_status":    originStatus,
-		"branch":           strings.Split(branchOut, "\n")[0],
-		"origin":           strings.Split(originOut, "\n")[0],
-		"stderr": map[string]string{
-			"inside": strings.TrimRight(insideErr, "\n"),
-			"branch": strings.TrimRight(branchErr, "\n"),
-			"origin": strings.TrimRight(originErr, "\n"),
-		},
-	}
+func (a *GHAdapter) VerifyGit() GitReport {
+	return a.baseAdapter.VerifyGit()
 }
 
-func (a *GHAdapter) VerifyRepo() map[string]any {
+func (a *GHAdapter) VerifyRepo() RepoReport {
 	if a.Config.Repo == "" {
-		return map[string]any{
-			"repo_present": false,
-			"ok":           false,
-			"error":        "repo not provided",
-		}
+		return RepoReport{RepoPresent: false, OK: false, Error: "repo not provided"}
 	}
 
 	if diagnostics.CmdPath("gh") == "" {
-		return map[string]any{
-			"repo_present": true,
-			"repo":         a.Config.Repo,
-			"ok":           false,
-			"status":       127,
-			"error":        "gh not found",
-		}
+		return RepoReport{RepoPresent: true, RepoSelector: a.RepoSelector(), OK: false, Status: 127, Error: "gh not found"}
 	}
 
 	repoArg := a.RepoSelector()
@@ -177,110 +82,57 @@ func (a *GHAdapter) VerifyRepo() map[string]any {
 
 	if err == nil {
 		var repoJSON map[string]any
-		if jsonErr := json.Unmarshal([]byte(out), &repoJSON); jsonErr == nil {
-			return map[string]any{
-				"repo_present":  true,
-				"ok":            true,
-				"repo_selector": repoArg,
-				"repo":          repoJSON,
-			}
+		jsonErr := json.Unmarshal([]byte(out), &repoJSON)
+		if jsonErr == nil {
+			return RepoReport{RepoPresent: true, OK: true, RepoSelector: repoArg, Repo: repoJSON}
 		}
-		return map[string]any{
-			"repo_present":  true,
-			"ok":            true,
-			"repo_selector": repoArg,
-		}
+		return RepoReport{RepoPresent: true, OK: false, RepoSelector: repoArg, Error: jsonErr.Error()}
 	}
 
-	return map[string]any{
-		"repo_present":  true,
-		"ok":            false,
-		"repo_selector": repoArg,
-		"stderr":        out,
-	}
+	return RepoReport{RepoPresent: true, OK: false, RepoSelector: repoArg, Stderr: out}
 }
 
-func (a *GHAdapter) VerifyLabel() map[string]any {
+func (a *GHAdapter) VerifyLabel() LabelReport {
 	if a.Config.Repo == "" {
-		return map[string]any{
-			"repo_present": false,
-			"label":        a.Config.Label,
-			"ok":           false,
-			"error":        "repo not provided",
-		}
+		return LabelReport{RepoPresent: false, Label: a.Config.Label, OK: false, Error: "repo not provided"}
 	}
 
 	if a.Config.Label == "" {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   false,
-			"ok":           false,
-			"error":        "label not configured",
-		}
+		return LabelReport{RepoPresent: true, Configured: false, OK: false, Error: "label not configured"}
+	}
+
+	if diagnostics.CmdPath("gh") == "" {
+		return LabelReport{RepoPresent: true, Configured: true, OK: false, Status: 127, Error: "gh not found"}
 	}
 
 	repoArg := a.RepoSelector()
-	out, err := a.gh("label", "list", "--repo", repoArg,
-		"--search", a.Config.Label,
-		"--json", "name,color,description,url")
-
+	out, err := a.gh("label", "list", "--repo", repoArg, "--json", "name", "-L", "100")
 	if err != nil {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   true,
-			"ok":           false,
-			"label":        a.Config.Label,
-			"stderr":       out,
-		}
-	}
-
-	if out == "" {
-		out = "[]"
+		// gh label list exits 0 if no labels, but may error on older gh
+		// If no output, assume 0 labels
 	}
 
 	var labels []map[string]any
 	if jsonErr := json.Unmarshal([]byte(out), &labels); jsonErr != nil {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   true,
-			"ok":           false,
-			"label":        a.Config.Label,
-			"error":        jsonErr.Error(),
-		}
+		return LabelReport{RepoPresent: true, Configured: true, OK: false, Label: a.Config.Label, Exists: false, Error: jsonErr.Error()}
 	}
 
-	exists := false
 	for _, l := range labels {
 		if name, ok := l["name"].(string); ok && name == a.Config.Label {
-			exists = true
+			return LabelReport{RepoPresent: true, Configured: true, OK: true, Label: a.Config.Label, Exists: true, Labels: labels}
 		}
 	}
-
-	return map[string]any{
-		"repo_present": true,
-		"configured":   true,
-		"ok":           true,
-		"label":        a.Config.Label,
-		"exists":       exists,
-		"labels":       labels,
-	}
+	return LabelReport{RepoPresent: true, Configured: true, OK: false, Label: a.Config.Label, Exists: false, Labels: labels}
 }
 
-func (a *GHAdapter) VerifyAll() map[string]any {
-	return map[string]any{
-		"base":  a.StatusBase(),
-		"tools": a.StatusTools(),
-		"auth":  a.VerifyAuth(),
-		"git":   a.VerifyGit(),
-		"repo":  a.VerifyRepo(),
-		"label": a.VerifyLabel(),
-	}
+func (a *GHAdapter) VerifyAll() VerifyAllReport {
+	return assembleVerifyAll(a.StatusBase(), a.StatusTools(), a.VerifyAuth(), a.VerifyGit(), a.VerifyRepo(), a.VerifyLabel())
 }
 
 func (a *GHAdapter) ListRepos() ([]string, error) {
-	out, err := a.gh("api", "/installation/repositories", "--jq", ".repositories[] | .full_name")
+	out, err := a.gh("api", "/user/repos", "--jq", ".[].full_name")
 	if err != nil {
-		return nil, fmt.Errorf("gh api /installation/repositories: %w", err)
+		return nil, err
 	}
 	if out == "" {
 		return nil, nil

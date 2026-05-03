@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,21 +23,7 @@ type Result struct {
 }
 
 func New() *Client {
-	root := os.Getenv("RINCON_ROOT")
-	if root == "" {
-		cwd, _ := os.Getwd()
-		for dir := cwd; dir != "/"; dir = filepath.Dir(dir) {
-			candidate := filepath.Join(dir, "bin", "rincon")
-			if _, err := os.Stat(candidate); err == nil {
-				root = dir
-				break
-			}
-		}
-	}
-	if root == "" {
-		return &Client{BinPath: "rincon", Timeout: 30 * time.Second}
-	}
-	return &Client{BinPath: filepath.Join(root, "bin", "rincon"), Timeout: 30 * time.Second}
+	return &Client{BinPath: "rincon", Timeout: 30 * time.Second}
 }
 
 func (c *Client) WithEnv(env ...string) *Client {

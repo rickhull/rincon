@@ -1,0 +1,18 @@
+Suggest a single commit message for the diff below. Output only the message — no preamble, no explanation, no markdown fences.
+
+Format:
+
+```
+<subject line, imperative mood, <= 72 chars>
+
+<optional body, wrapped at ~72 chars, explaining the why if non-obvious>
+```
+
+Rules:
+- Subject in imperative mood ("add", "fix", "rename"), not past tense.
+- No trailing period on the subject.
+- Body is optional. Include it only when the change has motivation or context that the diff alone does not show. Skip it for trivial changes.
+- Do not invent rationale you cannot see in the diff.
+
+The diff follows.
+

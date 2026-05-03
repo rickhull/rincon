@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"os"
 	"testing"
 
 	"github.com/rickhull/rincon/internal/cli"
@@ -9,9 +8,9 @@ import (
 
 func testForgeConfig(forge, host, cliName string) *cli.Config {
 	cfg := cli.DefaultConfig()
-	cfg.Forge = forge
+	cfg.Forge = cli.ForgeKey(forge)
 	cfg.Host = host
-	cfg.CLI = cliName
+	cfg.CLI = cli.CLIName(cliName)
 	return &cfg
 }
 
@@ -54,11 +53,6 @@ func TestResolveDefaultsMissingForge(t *testing.T) {
 }
 
 func TestResolveDefaultsForgeResolution(t *testing.T) {
-	root := os.Getenv("RINCON_ROOT")
-	if root == "" {
-		t.Skip("RINCON_ROOT not set, skipping forge resolution test")
-	}
-
 	cfg := testForgeConfig("github", "", "")
 	err := ResolveDefaults(cfg)
 	if err != nil {
@@ -73,11 +67,6 @@ func TestResolveDefaultsForgeResolution(t *testing.T) {
 }
 
 func TestResolveDefaultsHostResolution(t *testing.T) {
-	root := os.Getenv("RINCON_ROOT")
-	if root == "" {
-		t.Skip("RINCON_ROOT not set, skipping host resolution test")
-	}
-
 	cfg := testForgeConfig("", "github.com", "")
 	err := ResolveDefaults(cfg)
 	if err != nil {
@@ -92,11 +81,6 @@ func TestResolveDefaultsHostResolution(t *testing.T) {
 }
 
 func TestResolveDefaultsMismatch(t *testing.T) {
-	root := os.Getenv("RINCON_ROOT")
-	if root == "" {
-		t.Skip("RINCON_ROOT not set, skipping mismatch test")
-	}
-
 	cfg := testForgeConfig("github", "gitea.example.com", "gh")
 	err := ResolveDefaults(cfg)
 	if err == nil {

@@ -29,7 +29,7 @@ func b64url(data []byte) string {
 func BuildAppJWT(clientID, pemPath string) (string, error) {
 	keyData, err := os.ReadFile(pemPath)
 	if err != nil {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: fmt.Sprintf("readable pem file (%s): %v", pemPath, err)}
+		return "", cli.FatalMissing.With(fmt.Sprintf("readable pem file (%s): %v", pemPath, err))
 	}
 
 	block, _ := pem.Decode(keyData)
@@ -78,7 +78,7 @@ func apiBase(host string) string {
 // ResolveInstallationID looks up the GitHub App installation ID for a repo.
 func ResolveInstallationID(jwt, host, repo string) (string, error) {
 	if repo == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "repo=OWNER/REPO (or set RINCON_REPO)"}
+		return "", cli.FatalMissing.With("repo=OWNER/REPO (or set RINCON_REPO)")
 	}
 	base := apiBase(host)
 	url := fmt.Sprintf("%s/repos/%s/installation", base, repo)
@@ -106,7 +106,7 @@ func ResolveInstallationID(jwt, host, repo string) (string, error) {
 	}
 
 	if result.ID == 0 {
-		return "", &cli.FatalError{Code: cli.FatalBadResponse, Message: fmt.Sprintf("installation id missing for repo=%s", repo)}
+		return "", cli.FatalBadResponse.With(fmt.Sprintf("installation id missing for repo=%s", repo))
 	}
 	return strconv.FormatInt(result.ID, 10), nil
 }
@@ -137,7 +137,7 @@ func MintToken(repo string) (string, error) {
 	}
 
 	if clientID == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "RINCON_GH_CLIENT_ID"}
+		return "", cli.FatalMissing.With("RINCON_GH_CLIENT_ID")
 	}
 
 	jwt, err := BuildAppJWT(clientID, pemPath)
@@ -180,7 +180,7 @@ func MintToken(repo string) (string, error) {
 	}
 
 	if result.Token == "" {
-		return "", &cli.FatalError{Code: cli.FatalBadResponse, Message: "token missing from GitHub response"}
+		return "", cli.FatalBadResponse.With("token missing from GitHub response")
 	}
 
 	var expEpoch int64
@@ -215,7 +215,7 @@ func loadAppEnv() (map[string]string, error) {
 
 	data, err := os.ReadFile(envFile)
 	if err != nil {
-		return nil, &cli.FatalError{Code: cli.FatalMissing, Message: fmt.Sprintf("appenv=%s: %v", envFile, err)}
+		return nil, cli.FatalMissing.With(fmt.Sprintf("appenv=%s: %v", envFile, err))
 	}
 
 	env := make(map[string]string)

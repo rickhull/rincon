@@ -1,0 +1,20 @@
+Summarize a single source file in markdown. Your reader has not opened the file and wants to understand what it does without reading it line by line.
+
+Produce:
+
+## Purpose
+One sentence: why this file exists in the codebase.
+
+## What it exports
+A bulleted list of the public symbols (functions, types, constants), each with a one-line description of what it does.
+
+## Notable internals
+Anything non-obvious about how the file works — clever logic, important invariants, surprising dependencies. Skip if everything is straightforward.
+
+## Dependencies
+External imports and what they are used for, one bullet each. Skip standard-library imports unless they carry weight.
+
+Keep the whole summary under one screen. If the file is short and obvious, your summary should be short too.
+
+The file follows.
+

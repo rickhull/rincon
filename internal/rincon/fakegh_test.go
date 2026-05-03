@@ -1,3 +1,5 @@
+//go:build integration
+
 package rincon
 
 import (
@@ -39,7 +41,6 @@ func clientWithFakeGH(t *testing.T) *Client {
 		t.Fatalf("rincon binary not found at %s: %v", c.BinPath, err)
 	}
 	return c.WithEnv(
-		"PATH="+fakeGHDir+":"+os.Getenv("PATH"),
-		"RINCON_ROOT="+rinconRepoRoot,
+		"PATH=" + fakeGHDir + ":" + os.Getenv("PATH"),
 	)
 }

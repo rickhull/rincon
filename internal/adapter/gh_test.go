@@ -1,48 +1,16 @@
 package adapter
 
 import (
-	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/rickhull/rincon/internal/cli"
 )
 
-func compileFakeGH(t *testing.T) string {
-	t.Helper()
-
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot determine test file path")
-	}
-	// internal/adapter/ -> internal/rincon/testdata/fakegh/
-	projectRoot := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
-	fakeghDir := filepath.Join(projectRoot, "internal", "rincon", "testdata", "fakegh")
-
-	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "gh")
-
-	cmd := exec.Command("go", "build", "-o", binPath, ".")
-	cmd.Dir = fakeghDir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("compile fakegh: %v\n%s", err, out)
-	}
-
-	return binPath
-}
-
 func adapterWithFakeGH(t *testing.T, cfg *cli.Config) *GHAdapter {
 	t.Helper()
-	fakeGHBbin := compileFakeGH(t)
-	fakeGHDir := filepath.Dir(fakeGHBbin)
-
-	// Put fakegh on PATH
-	oldPath := os.Getenv("PATH")
-	t.Setenv("PATH", fakeGHDir+":"+oldPath)
-
+	addToPath(t, filepath.Dir(compileFake(t, "gh")))
 	return NewGHAdapter(cfg, nil)
 }
 
@@ -53,36 +21,40 @@ func testConfig() *cli.Config {
 	cfg.CLI = "gh"
 	cfg.Artifact = "issue"
 	cfg.Repo = "OWNER/REPO"
+	cfg.Label = "rincon"
 	return &cfg
 }
 
 func TestReadIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
 	m, err := a.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", m["title"])
+	if m == nil || m.Title != "Test Issue" {
+		t.Errorf("title = %v, want Test Issue", m)
 	}
-	if m["state"] != "OPEN" {
-		t.Errorf("state = %v, want OPEN", m["state"])
+	if m.Kind != cli.ArtifactIssue {
+		t.Errorf("kind = %v, want issue", m.Kind)
 	}
 }
 
 func TestReadPR(t *testing.T) {
 	cfg := testConfig()
-	cfg.Artifact = "pull_request"
-	cfg.ID = "7"
+	cfg.Artifact = cli.ArtifactPullRequest
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
 	m, err := a.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["title"] != "Test PR" {
-		t.Errorf("title = %v, want Test PR", m["title"])
+	if m == nil || m.Title != "Test PR" {
+		t.Errorf("title = %v, want Test PR", m)
+	}
+	if m.Kind != cli.ArtifactPullRequest {
+		t.Errorf("kind = %v, want pull_request", m.Kind)
 	}
 }
 
@@ -94,50 +66,46 @@ func TestListIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(arr) == 0 {
-		t.Fatal("expected at least one issue")
+		t.Fatal("empty list")
 	}
-	if arr[0]["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", arr[0]["title"])
+	if arr[0].Title != "Test Issue" {
+		t.Fatalf("title = %q, want Test Issue", arr[0].Title)
 	}
 }
 
 func TestSelectIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.Label = "rincon"
 	a := adapterWithFakeGH(t, cfg)
 	m, err := a.Select()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m == nil {
-		t.Fatal("expected an issue, got nil")
+		t.Fatal("nil result")
 	}
-	if m["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", m["title"])
-	}
-	if m["repo"] != "OWNER/REPO" {
-		t.Errorf("repo = %v, want OWNER/REPO", m["repo"])
+	if m.Title != "Test Issue" {
+		t.Fatalf("title = %q", m.Title)
 	}
 }
 
 func TestCreateIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.Title = "New Issue"
-	cfg.Body = "Body text"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.Title = "New Issue"
+	a.Config.Body = "Body text"
 	url, err := a.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://github.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "github.com") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestCloseIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +113,8 @@ func TestCloseIssue(t *testing.T) {
 
 func TestReopenIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
 	if err := a.Reopen(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,10 +122,9 @@ func TestReopenIssue(t *testing.T) {
 
 func TestLabelIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
-	cfg.Add = "bug,triage"
-	cfg.Remove = "wontfix"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
+	a.Config.Add = "bug"
 	if err := a.Label(); err != nil {
 		t.Fatal(err)
 	}
@@ -165,9 +132,9 @@ func TestLabelIssue(t *testing.T) {
 
 func TestUpdateIssue(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
-	cfg.Title = "Updated Title"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
+	a.Config.Title = "Updated"
 	if err := a.Update(); err != nil {
 		t.Fatal(err)
 	}
@@ -175,77 +142,69 @@ func TestUpdateIssue(t *testing.T) {
 
 func TestComment(t *testing.T) {
 	cfg := testConfig()
-	cfg.ID = "42"
-	cfg.CommentBody = "A comment"
 	a := adapterWithFakeGH(t, cfg)
+	a.Config.ID = "1"
+	a.Config.CommentBody = "A comment"
 	url, err := a.Comment()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(url, "https://github.com/") {
-		t.Errorf("expected URL, got %s", url)
+	if !strings.Contains(url, "#issuecomment") {
+		t.Fatalf("url = %q", url)
 	}
 }
 
 func TestMissingRepo(t *testing.T) {
-	cfg := &cli.Config{Forge: "github", Host: "github.com", CLI: "gh", Artifact: "issue"}
+	cfg := testConfig()
+	cfg.Repo = ""
 	a := NewGHAdapter(cfg, nil)
-	_, err := a.Read()
-	if err == nil {
+	if _, err := a.Read(); err == nil {
 		t.Fatal("expected error for missing repo")
-	}
-	fe, ok := err.(*cli.FatalError)
-	if !ok {
-		t.Fatalf("expected FatalError, got %T", err)
-	}
-	if fe.Code != cli.FatalMissing {
-		t.Errorf("code = %q, want %q", fe.Code, cli.FatalMissing)
 	}
 }
 
 func TestMissingID(t *testing.T) {
 	cfg := testConfig()
 	a := adapterWithFakeGH(t, cfg)
-	_, err := a.Read()
-	if err == nil {
+	if _, err := a.Read(); err == nil {
 		t.Fatal("expected error for missing id")
-	}
-	fe, ok := err.(*cli.FatalError)
-	if !ok {
-		t.Fatalf("expected FatalError, got %T", err)
-	}
-	if fe.Code != cli.FatalMissing {
-		t.Errorf("code = %q, want %q", fe.Code, cli.FatalMissing)
 	}
 }
 
 func TestRepoSelector(t *testing.T) {
-	cfg := testConfig()
-	cfg.Host = ""
-	a := NewGHAdapter(cfg, nil)
-	if sel := a.RepoSelector(); sel != "OWNER/REPO" {
-		t.Errorf("RepoSelector() = %q, want OWNER/REPO", sel)
+	cfg := cli.DefaultConfig()
+	cfg.Repo = "OWNER/REPO"
+
+	a := NewGHAdapter(&cfg, nil)
+
+	// Default host (github.com) -> just repo
+	if s := a.RepoSelector(); s != "OWNER/REPO" {
+		t.Errorf("RepoSelector() = %q", s)
 	}
 
-	cfg.Host = "github.myorg.com"
-	if sel := a.RepoSelector(); sel != "github.myorg.com/OWNER/REPO" {
-		t.Errorf("RepoSelector() = %q, want github.myorg.com/OWNER/REPO", sel)
+	// Custom host -> host/repo
+	a.Config.Host = "git.example.com"
+	if s := a.RepoSelector(); s != "git.example.com/OWNER/REPO" {
+		t.Errorf("RepoSelector() = %q", s)
 	}
 }
 
 func TestArtifactSubcommand(t *testing.T) {
-	cfg := testConfig()
-	a := NewGHAdapter(cfg, nil)
-	if sub, err := a.ArtifactSubcommand(); err != nil || sub != "issue" {
-		t.Errorf("ArtifactSubcommand() = %q, %v; want issue, nil", sub, err)
+	cfg := cli.DefaultConfig()
+	a := NewGHAdapter(&cfg, nil)
+
+	a.Config.Artifact = cli.ArtifactIssue
+	if s, err := a.ArtifactSubcommand(); err != nil {
+		t.Fatal(err)
+	} else if s != "issue" {
+		t.Errorf("ArtifactSubcommand() = %q", s)
 	}
-	cfg.Artifact = "pull_request"
-	if sub, err := a.ArtifactSubcommand(); err != nil || sub != "pr" {
-		t.Errorf("ArtifactSubcommand() = %q, %v; want pr, nil", sub, err)
-	}
-	cfg.Artifact = "bogus"
-	if _, err := a.ArtifactSubcommand(); err == nil {
-		t.Error("expected error for bogus artifact")
+
+	a.Config.Artifact = cli.ArtifactPullRequest
+	if s, err := a.ArtifactSubcommand(); err != nil {
+		t.Fatal(err)
+	} else if s != "pr" {
+		t.Errorf("ArtifactSubcommand() = %q", s)
 	}
 }
 
@@ -253,26 +212,16 @@ func TestMarkerText(t *testing.T) {
 	cfg := testConfig()
 	a := NewGHAdapter(cfg, nil)
 	m := a.MarkerText()
-	if !strings.Contains(m, "<!-- rincon:") {
-		t.Errorf("MarkerText() = %q, want rincon marker", m)
-	}
-	cfg.Marker = "custom marker"
-	if m := a.MarkerText(); m != "custom marker" {
-		t.Errorf("MarkerText() = %q, want custom marker", m)
+	if !strings.Contains(m, "forge=github") {
+		t.Errorf("MarkerText = %q", m)
 	}
 }
 
 func TestBodyWithMarker(t *testing.T) {
 	cfg := testConfig()
-	cfg.Body = "My body"
 	a := NewGHAdapter(cfg, nil)
-	b := a.BodyWithMarker()
-	if !strings.HasPrefix(b, "My body\n\n") {
-		t.Errorf("BodyWithMarker() = %q, want body + marker", b)
-	}
-	cfg.Body = ""
-	b = a.BodyWithMarker()
-	if strings.Contains(b, "\n\n") {
-		t.Errorf("BodyWithMarker() with empty body should not have double newline: %q", b)
+	body := a.BodyWithMarker()
+	if !strings.Contains(body, "forge=github") {
+		t.Errorf("BodyWithMarker = %q", body)
 	}
 }

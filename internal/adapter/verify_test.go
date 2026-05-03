@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,21 +21,18 @@ func verifyConfig() *cli.Config {
 
 func verifyAdapterWithFakeGH(t *testing.T) *GHAdapter {
 	t.Helper()
-	fakeGHBbin := compileFakeGH(t)
-	fakeGHDir := filepath.Dir(fakeGHBbin)
-	oldPath := os.Getenv("PATH")
-	t.Setenv("PATH", fakeGHDir+":"+oldPath)
+	addToPath(t, filepath.Dir(compileFake(t, "gh")))
 	return NewGHAdapter(verifyConfig(), nil)
 }
 
 func TestVerifyAuth(t *testing.T) {
 	a := verifyAdapterWithFakeGH(t)
 	m := a.VerifyAuth()
-	if m["ok"] != true {
-		t.Errorf("ok = %v, want true", m["ok"])
+	if !m.OK {
+		t.Errorf("OK = false, want true")
 	}
-	if m["host"] != "github.com" {
-		t.Errorf("host = %v, want github.com", m["host"])
+	if m.Host != "github.com" {
+		t.Errorf("Host = %v, want github.com", m.Host)
 	}
 }
 
@@ -44,8 +40,7 @@ func TestVerifyGit(t *testing.T) {
 	cfg := verifyConfig()
 	a := NewGHAdapter(cfg, nil)
 	m := a.VerifyGit()
-	found, ok := m["found"].(bool)
-	if !ok || !found {
+	if !m.Found {
 		t.Skip("git not found, skipping")
 	}
 }
@@ -53,11 +48,44 @@ func TestVerifyGit(t *testing.T) {
 func TestVerifyRepo(t *testing.T) {
 	a := verifyAdapterWithFakeGH(t)
 	m := a.VerifyRepo()
-	if m["repo_present"] != true {
-		t.Errorf("repo_present = %v, want true", m["repo_present"])
+	if !m.RepoPresent {
+		t.Errorf("RepoPresent = false, want true")
 	}
-	if m["ok"] != true {
-		t.Errorf("ok = %v, want true: %v", m["ok"], m)
+	if !m.OK {
+		t.Errorf("OK = false, want true: %+v", m)
+	}
+}
+
+func TestVerifyRepoGHMalformedJSON(t *testing.T) {
+	cfg := verifyConfig()
+	a := NewGHAdapter(cfg, &fakeRunner{
+		Stdout: `{bad json`,
+		Code:   0,
+	})
+	m := a.VerifyRepo()
+	if m.OK {
+		t.Error("VerifyRepo.OK = true, want false for malformed JSON")
+	}
+	if m.Error == "" {
+		t.Error("VerifyRepo.Error is empty, want json parse error")
+	}
+}
+
+func TestVerifyRepoGLabMalformedJSON(t *testing.T) {
+	cfg := verifyConfig()
+	cfg.Forge = "gitlab"
+	cfg.Host = "gitlab.com"
+	cfg.CLI = "glab"
+	a := NewGLabAdapter(cfg, &fakeRunner{
+		Stdout: `{bad json`,
+		Code:   0,
+	})
+	m := a.VerifyRepo()
+	if m.OK {
+		t.Error("VerifyRepo.OK = true, want false for malformed JSON")
+	}
+	if m.Error == "" {
+		t.Error("VerifyRepo.Error is empty, want json parse error")
 	}
 }
 
@@ -66,22 +94,22 @@ func TestVerifyRepoNoRepo(t *testing.T) {
 	cfg.Repo = ""
 	a := NewGHAdapter(cfg, nil)
 	m := a.VerifyRepo()
-	if m["repo_present"] != false {
-		t.Errorf("repo_present = %v, want false", m["repo_present"])
+	if m.RepoPresent {
+		t.Errorf("RepoPresent = true, want false")
 	}
 }
 
 func TestVerifyLabel(t *testing.T) {
 	a := verifyAdapterWithFakeGH(t)
 	m := a.VerifyLabel()
-	if m["repo_present"] != true {
-		t.Errorf("repo_present = %v, want true", m["repo_present"])
+	if !m.RepoPresent {
+		t.Errorf("RepoPresent = false, want true")
 	}
-	if m["ok"] != true {
-		t.Errorf("ok = %v, want true: %v", m["ok"], m)
+	if !m.OK {
+		t.Errorf("OK = false, want true: %+v", m)
 	}
-	if m["exists"] != true {
-		t.Errorf("exists = %v, want true (fakegh has rincon label)", m["exists"])
+	if !m.Exists {
+		t.Errorf("Exists = false, want true (fakegh has rincon label)")
 	}
 }
 
@@ -90,40 +118,38 @@ func TestVerifyLabelNoRepo(t *testing.T) {
 	cfg.Repo = ""
 	a := NewGHAdapter(cfg, nil)
 	m := a.VerifyLabel()
-	if m["repo_present"] != false {
-		t.Errorf("want repo_present=false")
+	if m.RepoPresent {
+		t.Errorf("want RepoPresent=false")
 	}
 }
 
 func TestVerifyAll(t *testing.T) {
 	a := verifyAdapterWithFakeGH(t)
 	m := a.VerifyAll()
-	for _, key := range []string{"base", "tools", "auth", "git", "repo", "label"} {
-		if _, ok := m[key]; !ok {
-			t.Errorf("VerifyAll missing key: %s", key)
-		}
+	if !m.Base.RepoPresent || len(m.Tools) == 0 {
+		t.Fatalf("VerifyAll = %+v", m)
 	}
 }
 
 func TestStatusBase(t *testing.T) {
 	a := NewGHAdapter(verifyConfig(), nil)
 	m := a.StatusBase()
-	if m["forge"] != "github" {
-		t.Errorf("forge = %v, want github", m["forge"])
+	if m.Forge != "github" {
+		t.Errorf("Forge = %v, want github", m.Forge)
 	}
-	if m["repo_present"] != true {
-		t.Errorf("repo_present = %v, want true", m["repo_present"])
+	if !m.RepoPresent {
+		t.Errorf("RepoPresent = false, want true")
 	}
 }
 
 func TestStatusTools(t *testing.T) {
 	a := NewGHAdapter(verifyConfig(), nil)
 	m := a.StatusTools()
-	ghInfo, ok := m["gh"].(map[string]any)
+	ghInfo, ok := m["gh"]
 	if !ok {
 		t.Fatal("gh entry missing or wrong type")
 	}
-	if ghInfo["found"] == false {
+	if !ghInfo.Found {
 		t.Log("gh not found (expected in test env)")
 	}
 }

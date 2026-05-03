@@ -1,15 +1,16 @@
 package forge
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rickhull/rincon/internal/cli"
 )
 
 func TestEmbeddedMetadataLookup(t *testing.T) {
-	item, ok, err := Lookup("github")
+	item, ok, err := Lookup(cli.ForgeKey("github"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +23,7 @@ func TestEmbeddedMetadataLookup(t *testing.T) {
 }
 
 func TestCodebergUsesForgejoCLI(t *testing.T) {
-	item, ok, err := Lookup("codeberg")
+	item, ok, err := Lookup(cli.ForgeKey("codeberg"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,36 +35,44 @@ func TestCodebergUsesForgejoCLI(t *testing.T) {
 	}
 }
 
-func TestRunList(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"list"}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+func TestAllContainsExpectedForges(t *testing.T) {
+	items, err := All()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "github: github.com (gh)") {
-		t.Fatalf("missing github list row: %s", stdout.String())
+	keys := map[string]bool{}
+	for _, item := range items {
+		keys[string(item.Key)] = true
 	}
-}
-
-func TestRunDottedField(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"github.cli"}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
-	}
-	if strings.TrimSpace(stdout.String()) != "gh" {
-		t.Fatalf("stdout=%q, want gh", stdout.String())
+	for _, want := range []string{"github", "gitlab", "codeberg", "gitea"} {
+		if !keys[want] {
+			t.Errorf("missing forge key: %s", want)
+		}
 	}
 }
 
-func TestRunKeysByField(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"keys.hostname=github.com"}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+func TestFieldLookup(t *testing.T) {
+	item, ok, err := Lookup(cli.ForgeKey("github"))
+	if err != nil || !ok {
+		t.Fatal(err)
 	}
-	if strings.TrimSpace(stdout.String()) != "github" {
-		t.Fatalf("stdout=%q, want github", stdout.String())
+	v, ok := Field(item, FieldCLI)
+	if !ok || v != "gh" {
+		t.Fatalf("Field(github, cli) = %q, ok=%v", v, ok)
+	}
+	_, ok = Field(item, FieldHostname)
+	if !ok {
+		t.Fatal("Field(github, hostname) should be ok")
+	}
+}
+
+func TestKeysByField(t *testing.T) {
+	keys, err := KeysByField(FieldCLI, "gh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 1 || keys[0] != "github" {
+		t.Fatalf("KeysByField(cli, gh) = %v", keys)
 	}
 }
 

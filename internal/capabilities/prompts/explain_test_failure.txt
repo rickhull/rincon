@@ -1,0 +1,19 @@
+A test is failing. Below you are given the test source file and the failure log, separated by file markers. Diagnose the failure and explain it to the engineer who has to fix it.
+
+Produce a markdown report with these sections:
+
+## What failed
+The specific assertion or operation that failed, in one line. Quote from the log.
+
+## Why it failed
+Your best explanation, grounded in what you can see in both the test source and the log. If the log is truncated or ambiguous, say what you cannot tell.
+
+## How to fix
+Concrete next steps. If the fix is in the test, say so. If the fix is in the code under test, name the function or behavior to change. If you need more information (a stack trace, the source under test, an env var) name what you need.
+
+Rules:
+- Do not invent stack frames or behavior that is not in the inputs.
+- Distinguish "the code is wrong" from "the test is wrong" from "the environment is wrong" — they need different fixes.
+
+The inputs follow.
+

@@ -214,8 +214,8 @@ func TestFJReadIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["title"] != "Test Issue" {
-		t.Errorf("title = %v, want Test Issue", m["title"])
+	if m == nil || m.Title != "Test Issue" {
+		t.Errorf("title = %v, want Test Issue", m)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestFJListIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(arr) != 1 || arr[0]["title"] != "Test Issue" {
+	if len(arr) != 1 || arr[0].Title != "Test Issue" {
 		t.Fatalf("issues = %+v", arr)
 	}
 }
@@ -236,7 +236,7 @@ func TestFJSelectIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["repo"] != "OWNER/REPO" || m["title"] != "Test Issue" {
+	if m == nil || m.Repo != "OWNER/REPO" || m.Title != "Test Issue" {
 		t.Fatalf("selected = %+v", m)
 	}
 }
@@ -300,17 +300,17 @@ func TestFJCloseReopenIssue(t *testing.T) {
 func TestFJVerifyAuth(t *testing.T) {
 	a := adapterWithFakeForgejo(t)
 	m := a.VerifyAuth()
-	if m["ok"] != true {
+	if !m.OK {
 		t.Fatalf("VerifyAuth = %+v", m)
 	}
 }
 
 func TestFJVerifyRepoLabelAndListRepos(t *testing.T) {
 	a := adapterWithFakeForgejo(t)
-	if m := a.VerifyRepo(); m["ok"] != true {
+	if m := a.VerifyRepo(); !m.OK {
 		t.Fatalf("VerifyRepo = %+v", m)
 	}
-	if m := a.VerifyLabel(); m["ok"] != true || m["exists"] != true {
+	if m := a.VerifyLabel(); !m.OK || !m.Exists {
 		t.Fatalf("VerifyLabel = %+v", m)
 	}
 	repos, err := a.ListRepos()
@@ -319,6 +319,23 @@ func TestFJVerifyRepoLabelAndListRepos(t *testing.T) {
 	}
 	if len(repos) != 1 || repos[0] != "OWNER/REPO" {
 		t.Fatalf("repos = %+v", repos)
+	}
+}
+
+func TestFJDryRunCreateArtifact(t *testing.T) {
+	cfg := testFJConfig("codeberg.org")
+	a := NewFJAdapter(cfg, nil)
+
+	// Default artifact = issue
+	dry := a.DryRunCreate()
+	if art, ok := dry["artifact"].(string); !ok || art != "issue" {
+		t.Errorf(`DryRunCreate artifact = %q, want "issue"`, art)
+	}
+	if forge, ok := dry["forge"].(string); !ok || forge != "codeberg" {
+		t.Errorf(`DryRunCreate forge = %q, want "codeberg"`, forge)
+	}
+	if cli, ok := dry["cli"].(string); !ok || cli != "fj" {
+		t.Errorf(`DryRunCreate cli = %q, want "fj"`, cli)
 	}
 }
 

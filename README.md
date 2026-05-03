@@ -1,5 +1,23 @@
 # Rincon
 
+Rincon is an async delegation framework for coding agents.
+
+Agents like Claude Code, Codex, and Gemini work at human-scale throughput —
+faster than a human at some tasks, slower at others, netting out to roughly the
+speed of a competent human. Sync tools pair the human and agent in a tight
+interactive loop: the human waits while the agent works.
+
+Rincon takes the same human-scale throughput and decouples it from the human's
+time. Tasks run on schedule — hourly, daily, on commit, on event. The human
+reviews outcomes, not processes. Rate limits are retried next cycle. Free tiers
+become production-viable because patience costs nothing.
+
+The value is not speed. It is **availability**, **consistency**, and
+**coverage** — an agent that works while you sleep, applies the same standards
+every time, and covers every repo on every cycle without getting bored.
+
+## What It Does
+
 Rincon is a Go CLI for agent-managed repository artifacts: issues, pull
 requests, and comments. It keeps the user-facing contract intentionally small:
 `rincon <action> [key=value ...]`, with environment-variable defaults for
@@ -10,11 +28,8 @@ The current implementation is Go-native. The executable lives at
 Git. Forge metadata is embedded in the Go binary and exposed through
 `rincon forge ...`.
 
-## What It Does
-
-Rincon is intended for repository owners or maintainers who want controlled,
-scheduled agent activity against forge artifacts. The primary supported adapter
-is currently GitHub via `gh`.
+Forge adapters currently include GitHub via `gh`, GitLab via `glab`,
+Codeberg/Forgejo via `fj`, and Gitea via `tea`.
 
 Supported artifact operations include:
 
@@ -62,16 +77,25 @@ caches, for example:
 GOCACHE=/tmp/rincon-go-build GOMODCACHE=/tmp/rincon-go-mod just test
 ```
 
+Install from source:
+
+```sh
+go install github.com/rickhull/rincon/cmd/rincon@latest
+```
+
+For a local checkout, `just build` or `go build -o bin/rincon ./cmd/rincon/`
+is the preferred path.
+
 ## Go Layout
 
 ```text
 cmd/rincon/          CLI entry point and action dispatch table
-cli/                 key=value parsing, defaults, usage, action normalization
-adapter/             GitHub issue/PR adapter backed by gh
+internal/cli/        key=value parsing, defaults, usage, action normalization
+internal/adapter/    forge adapters backed by gh, glab, fj, and tea
 internal/auth/       GitHub App setup, JWT signing, token cache, token minting
 internal/diagnostics local path/tool diagnostics
 internal/forge/      embedded forge metadata and default resolution
-internal/harness/    aider/codex backend runner and outcome JSON
+internal/harness/    generic runner, outcome JSON, harness check
 internal/rincon/     subprocess test client for end-to-end CLI tests
 ```
 

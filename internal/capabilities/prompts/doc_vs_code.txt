@@ -1,0 +1,21 @@
+Below you are given a documentation file and a code file it references, separated by file markers. Find drift between them: claims in the doc that the code does not back up, or behavior in the code that the doc misrepresents.
+
+Produce a markdown report:
+
+## Summary
+One short paragraph: are they aligned, or is there drift?
+
+## Drift
+For each mismatch:
+- **<short title>** — quote the doc claim (with line number), then quote or describe the code reality (with file:line). One sentence on which side is wrong, if you can tell.
+
+## Suggested doc updates
+Optional. Concrete edits to bring the doc in line with the code, if that is the right direction. Skip if the code should change instead.
+
+Rules:
+- Do not flag stylistic differences (the doc using prose, the code using identifiers). Only flag substantive mismatches.
+- If the doc references a symbol or file that does not exist in the code, that is drift.
+- If you find no drift, say so in Summary and leave the other sections empty.
+
+The inputs follow.
+

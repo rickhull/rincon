@@ -1,5 +1,19 @@
 # Repo-Local Rincon Pair
 
+## Implementation Status
+
+Partial. `internal/config/config.go` loads `.rincon.toml` with `[forge]` and
+`[harness]` blocks. The `[forge]` block (`ForgeConfig`) has `Forge`, `Repo`,
+`Label`, `Hostname`, `CLI`. The `[harness]` block (`HarnessConfig`) has
+`Command`, `Args`, `TimeoutSeconds`. The `rincon init_forge` action writes
+`[forge]` from git remote detection. The `rincon update_forge` action updates
+`[forge]` fields from CLI args.
+
+Not yet implemented: `[agent]`, `[queue]`, `[guardrails]`, `[reporting]`
+sections; `rincon init` (full pair creation); `rincon doctor` (pair
+validation); discovery rules (walking upward for `.rincon.toml`); merge and
+precedence beyond basic config loading.
+
 ## Problem
 
 Rincon needs repo-specific context to safely run agents against a target
@@ -185,7 +199,7 @@ Optional:
 
 Recommended:
 
-- `harness`: `codex` or `aider`
+- `harness`: configured in `.rincon.toml` (pi, codex, etc.)
 - `model`: backend model name
 - `mode`: `dev`, `run`, or `research`
 - `instructions`: path to Markdown instruction file, default `RINCON.md`

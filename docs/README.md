@@ -4,6 +4,9 @@ Rincon is a Go CLI for agent-managed repository artifacts: pull requests,
 issues, and comments across forge families. It is designed for scheduled,
 maintainer-controlled agent activity and a user-level deployment model.
 
+This describes the docs/ system, which is primarily composed of Working Docs (docs/*.md)
+and Planning Docs (docs/planning/*.md)
+
 ## Working Docs
 
 `docs/*.md` describe the current implementation. Keep them accurate to what is
@@ -12,35 +15,46 @@ running. When code changes, update the corresponding doc.
 Current working docs:
 
 - `ARCHITECTURE.md` — Go dispatch flow, package layout, build/test entry points
-- `AGENT_HARNESS.md` — codex harness, execution modes, outcome shape
+- `CLI.md` — action enumeration, argument keys, dispatch notes
+- `CAPABILITIES.md` — capability catalog, `rincon do` dispatch, prompt templates, permission matrix
+- `HARNESS_TOML.md` — embedded harness invocation catalog, schema, brace-token substitution
+- `AGENT_HARNESS.md` — generic runner, harness contract, invocation, outcome shape
+- `HARNESS_PROPOSAL.md` — accepted proposal: pivot to config-driven generic runner, architecture, open decisions
+- `HARNESS_APPENDIX.md` — detailed flows, outcome states, scary pathways, robustness principles, Alice example
 - `FORGEJO.md` — Forgejo/Codeberg auth flow, `fj` adapter notes
 - `GITEA.md` — Gitea auth flow, `tea` adapter notes
 - `GITHUB.md` — GitHub App auth, setup, commands
+- `GITLAB.md` — GitLab auth flow, `glab` adapter notes
+- `GEMINI.md`, `OPENCODE.md`, `PI.md`, `FREE_TIER.md` — per-harness and free-tier reference notes
 - `GO_LOG.md` — shell-to-Go absorption log
 - `TERMINOLOGY.md` — glossary of forge, artifact, harness terms
 - `PROPOSAL_LOG.md` — append-only historical implementation log
 - `REPOS.md` — repository targets per forge key
+- `RINCON_WALKTHRU.md` — end-to-end usage walkthrough
+- `DEPENDENCIES.md` — runtime and build-time dependency notes
 
-## Planning
+## Planning Docs
 
 `docs/planning/` holds forward-looking material: designs, proposals, and plans
 for work not yet implemented. These files may intentionally describe older or
 future shapes.
 
-## Promote
+## Dissolve / Absorb
 
-Move planning content into working docs after confirming implementation.
+Dissolve and absorb describes the process of document consolidation.  A donor document
+is dissolved into its constituent parts, and those parts are absorbed into other
+documents.
+Either term can be used to describe the entire process, but technically, it goes
+dissolve then absorb.
 
-1. Confirm the code actually does what the planning section describes.
-2. Identify completed content worth keeping.
-3. Promote it into the appropriate working doc.
-4. Remove the promoted section from `docs/planning/`.
+### Promotion
 
-## Dissolve
-
-Remove a document whose content is already captured elsewhere or superseded.
-Incorporate useful details into the target document first, then delete the
-source.
+Promotion describes the dissolution of a planning doc into a working doc, at the
+appropriate time, as plans are executed.
+Only dissolve planning content after confirming that planning content has been
+implemented.
+The language should change from forward-looking planning language, to documented
+reference behavior.
 
 ## Drift And Sync
 

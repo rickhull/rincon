@@ -1,0 +1,14 @@
+Find spelling and grammar issues in the document below. Your output will be filed as an issue, so it must be actionable by someone who has the original document open in an editor.
+
+Produce a markdown list. One bullet per issue:
+
+- **line N** — `<exact wrong text>` → `<suggested correction>` — one short sentence on why if not obvious.
+
+Rules:
+- Quote the exact wrong text so it can be searched.
+- Group related issues (same typo repeated) into a single bullet noting all line numbers.
+- Skip stylistic preferences that are not actually wrong. Comma-splice, agreement, tense shifts, real misspellings — yes. Oxford comma, sentence length, voice — no.
+- If the document is clean, output exactly: `No issues found.`
+
+The document follows.
+

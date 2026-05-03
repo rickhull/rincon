@@ -1,5 +1,17 @@
 # User Story And Deployment Plan
 
+## Implementation Status
+
+Partial. Basic `.rincon.toml` loading exists (`internal/config/config.go`)
+with `[forge]` and `[harness]` blocks. Forge detection from git remotes is
+implemented (`internal/diagnostics/diagnostics.go`). The `init_forge` and
+`update_forge` actions write `[forge]` to `.rincon.toml.
+
+Not yet implemented: `rincon init`, `rincon doctor`, project discovery
+(walking upward for `.rincon.toml`), `[agent]`/`[queue]`/`[guardrails]`/
+`[reporting]` config sections, guardrails enforcement, RINCON.md injection,
+packaging cleanup.
+
 ## Goal
 
 Rincon should be easy to install once and then use from inside any target

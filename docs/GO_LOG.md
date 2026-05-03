@@ -38,7 +38,14 @@ All 8 phases are complete. **98 tests passing** across 7 packages (22 baseline +
 
 **Phase 6 — Auth setup wizard.** `internal/auth/setup.go` ports `lib/auth/setup.sh` (261 lines, 10-step interactive wizard). Uses shared `bufio.Reader` for all interactive I/O through injectable `io.Reader`/`io.Writer`. Path helpers (`configDir`, `configFilePath`, `pemFilePath`) extracted for reuse by `jwt.go`. Wires `setup_wizard`, `ensure_setup`, `start_over`.
 
-**Phase 7 — Harness.** `internal/harness/` ports `lib/harness.sh` + `lib/harness/aider.sh` + `lib/harness/codex.sh` (187 lines). `Backend` interface with `AiderBackend` and `CodexBackend` implementations. Mode-to-sandbox mapping for codex (`dev`→`danger-full-access`, `run`/`research`→`workspace-write`). Outcome JSON written via `encoding/json`. Wires `run` and `run_check`.
+**Phase 7 — Harness.** `internal/harness/` ports `lib/harness.sh` (187 lines).
+`Backend` interface with `CodexBackend` implementation. Mode-to-sandbox mapping
+for codex (`dev`→`danger-full-access`, `run`/`research`→`workspace-write`).
+Outcome JSON written via `encoding/json`. Wires `run` and `run_check`.
+
+Later replaced by the generic runner: `Backend` interface and `HarnessName`
+enum deleted; harness invocation now reads from `.rincon.toml` `[harness]`
+block. See `docs/HARNESS_PROPOSAL.md`.
 
 **Phase 8 — Remove shell delegation.** Deleted `delegateToShell()` from main.go. Deleted `bin/rincon.shell`, `bin/gh.sh`, and all 16 `lib/*.sh` files. Removed `shellcheck` from Justfile. Expanded `go-test` to run `go test ./...`.
 
@@ -50,7 +57,7 @@ adapter/                     GitHubAdapter: CRUD, dry-run, verify, status
 internal/auth/               token cache, JWT signing, mint_token, setup wizard
 internal/diagnostics/        tools and diagnostics reporting
 internal/forge/              forge metadata resolution via bin/forge
-internal/harness/            agent backends (aider, codex), RunCheck, RunTask
+internal/harness/            generic runner, RunCheck, RunTask
 internal/rincon/             subprocess client, fakegh mock, baseline tests
 cmd/rincon/                  Go binary entry point
 ```

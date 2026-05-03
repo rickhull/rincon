@@ -8,16 +8,18 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/rickhull/rincon/internal/cli"
 )
 
 //go:embed forges.config
 var embeddedConfig embed.FS
 
 type Metadata struct {
-	Key      string `json:"key"`
-	Hostname string `json:"hostname"`
-	Name     string `json:"name"`
-	CLI      string `json:"cli"`
+	Key      cli.ForgeKey `json:"key"`
+	Hostname string       `json:"hostname"`
+	Name     string       `json:"name"`
+	CLI      cli.CLIName  `json:"cli"`
 }
 
 func All() ([]Metadata, error) {
@@ -46,7 +48,7 @@ func parseConfig(data string) ([]Metadata, error) {
 		}
 		m := byKey[key]
 		if m == nil {
-			m = &Metadata{Key: key}
+			m = &Metadata{Key: cli.ForgeKey(key)}
 			byKey[key] = m
 		}
 		switch field {
@@ -55,7 +57,7 @@ func parseConfig(data string) ([]Metadata, error) {
 		case "name":
 			m.Name = value
 		case "cli":
-			m.CLI = value
+			m.CLI = cli.CLIName(value)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -70,7 +72,7 @@ func parseConfig(data string) ([]Metadata, error) {
 	return items, nil
 }
 
-func Lookup(key string) (Metadata, bool, error) {
+func Lookup(key cli.ForgeKey) (Metadata, bool, error) {
 	items, err := All()
 	if err != nil {
 		return Metadata{}, false, err
@@ -97,26 +99,26 @@ func LookupHostname(hostname string) (Metadata, bool, error) {
 }
 
 func ResolveKey(input string) (Metadata, bool, error) {
-	if item, ok, err := Lookup(input); err != nil || ok {
+	if item, ok, err := Lookup(cli.ForgeKey(input)); err != nil || ok {
 		return item, ok, err
 	}
 	return LookupHostname(input)
 }
 
-func Field(item Metadata, field string) (string, bool) {
+func Field(item Metadata, field FieldName) (string, bool) {
 	switch field {
-	case "hostname":
+	case FieldHostname:
 		return item.Hostname, item.Hostname != ""
-	case "name":
+	case FieldDisplayName:
 		return item.Name, item.Name != ""
-	case "cli":
-		return item.CLI, item.CLI != ""
+	case FieldCLI:
+		return item.CLI.String(), item.CLI != ""
 	default:
 		return "", false
 	}
 }
 
-func KeysByField(field, value string) ([]string, error) {
+func KeysByField(field FieldName, value string) ([]string, error) {
 	items, err := All()
 	if err != nil {
 		return nil, err
@@ -124,7 +126,7 @@ func KeysByField(field, value string) ([]string, error) {
 	var keys []string
 	for _, item := range items {
 		if got, ok := Field(item, field); ok && got == value {
-			keys = append(keys, item.Key)
+			keys = append(keys, item.Key.String())
 		}
 	}
 	return keys, nil
@@ -170,7 +172,7 @@ func Allowed(input string) (bool, error) {
 		return false, err
 	}
 	for _, key := range enabled {
-		if key == item.Key {
+		if key == item.Key.String() {
 			return true, nil
 		}
 	}
@@ -221,11 +223,11 @@ func Enable(input string) error {
 		return err
 	}
 	for _, key := range enabled {
-		if key == item.Key {
+		if key == item.Key.String() {
 			return nil
 		}
 	}
-	return SetEnabled(append(enabled, item.Key))
+	return SetEnabled(append(enabled, item.Key.String()))
 }
 
 func Disable(input string) error {
@@ -242,7 +244,7 @@ func Disable(input string) error {
 	}
 	kept := enabled[:0]
 	for _, key := range enabled {
-		if key != item.Key {
+		if key != item.Key.String() {
 			kept = append(kept, key)
 		}
 	}

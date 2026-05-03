@@ -17,16 +17,12 @@ import (
 )
 
 type FJAdapter struct {
-	Config *cli.Config
-	Runner Runner
+	baseAdapter
 	Client *http.Client
 }
 
 func NewFJAdapter(cfg *cli.Config, runner Runner) *FJAdapter {
-	if runner == nil {
-		runner = ExecRunner{}
-	}
-	return &FJAdapter{Config: cfg, Runner: runner, Client: http.DefaultClient}
+	return &FJAdapter{baseAdapter: newBaseAdapter(cfg, runner), Client: http.DefaultClient}
 }
 
 func (a *FJAdapter) RepoSelector() string {
@@ -39,43 +35,13 @@ func (a *FJAdapter) RepoSelector() string {
 
 func (a *FJAdapter) ArtifactSubcommand() (string, error) {
 	switch a.Config.Artifact {
-	case "issue":
+	case cli.ArtifactIssue:
 		return "issue", nil
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return "", &UnsupportedError{CLI: "fj", Action: "pull_request"}
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
-}
-
-func (a *FJAdapter) MarkerText() string {
-	if a.Config.Marker != "" {
-		return a.Config.Marker
-	}
-	return fmt.Sprintf("<!-- rincon: forge=%s host=%s cli=%s artifact=%s -->",
-		a.Config.Forge, a.Config.Host, a.Config.CLI, a.Config.Artifact)
-}
-
-func (a *FJAdapter) BodyWithMarker() string {
-	marker := a.MarkerText()
-	if a.Config.Body != "" {
-		return a.Config.Body + "\n\n" + marker
-	}
-	return marker
-}
-
-func (a *FJAdapter) requireRepo() error {
-	if a.Config.Repo == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "repo"}
-	}
-	return nil
-}
-
-func (a *FJAdapter) requireID() error {
-	if a.Config.ID == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "id"}
-	}
-	return nil
 }
 
 func (a *FJAdapter) requireIssue() error {
@@ -97,21 +63,12 @@ func (a *FJAdapter) baseURL() string {
 func (a *FJAdapter) repoParts() (string, string, error) {
 	owner, repo, ok := strings.Cut(a.Config.Repo, "/")
 	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
-		return "", "", &cli.FatalError{Code: cli.FatalBadArg, Message: "repo must be OWNER/REPO"}
+		return "", "", cli.FatalBadArg.With("repo must be OWNER/REPO")
 	}
 	return owner, repo, nil
 }
 
-func (a *FJAdapter) fj(args ...string) (string, error) {
-	res, err := a.Runner.Run(context.Background(), "fj", args...)
-	if err != nil {
-		return res.Stdout + res.Stderr, err
-	}
-	if res.ExitCode != 0 {
-		return res.Stdout + res.Stderr, fmt.Errorf("fj exited %d", res.ExitCode)
-	}
-	return strings.TrimRight(res.Stdout, "\n"), nil
-}
+func (a *FJAdapter) fj(args ...string) (string, error) { return a.runCLI("fj", args...) }
 
 func (a *FJAdapter) api(method, path string, query url.Values, body any, out any) (int, string, error) {
 	u := a.baseURL() + "/api/v1" + path
@@ -197,11 +154,11 @@ func fjKeyToken(host string) (string, string) {
 	for _, path := range fjKeyPaths() {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			continue
+			continue // silent: file may not exist (multiple paths are probed)
 		}
 		var keys fjKeysFile
 		if err := json.Unmarshal(data, &keys); err != nil {
-			continue
+			continue // silent: file may contain keys for other hosts
 		}
 		if login, ok := keys.Hosts[host]; ok {
 			return login.Token, login.Name
@@ -224,7 +181,7 @@ func fjKeyPaths() []string {
 	return paths
 }
 
-func (a *FJAdapter) Read() (map[string]any, error) {
+func (a *FJAdapter) Read() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -240,10 +197,10 @@ func (a *FJAdapter) Read() (map[string]any, error) {
 	}
 	var result map[string]any
 	_, _, err = a.api(http.MethodGet, path, nil, nil, &result)
-	return result, err
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, result), err
 }
 
-func (a *FJAdapter) List() ([]map[string]any, error) {
+func (a *FJAdapter) List() ([]Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -256,17 +213,17 @@ func (a *FJAdapter) List() ([]map[string]any, error) {
 	}
 	q := url.Values{}
 	q.Set("type", "issues")
-	q.Set("state", a.Config.State)
+	q.Set("state", a.Config.State.String())
 	q.Set("limit", strconv.Itoa(a.Config.Limit))
 	if a.Config.Label != "" {
 		q.Set("labels", a.Config.Label)
 	}
 	var result []map[string]any
 	_, _, err = a.api(http.MethodGet, path, q, nil, &result)
-	return result, err
+	return artifactSliceFromMaps(a.Config.Artifact, a.Config.Repo, result), err
 }
 
-func (a *FJAdapter) Select() (map[string]any, error) {
+func (a *FJAdapter) Select() (*Artifact, error) {
 	items, err := a.List()
 	if err != nil {
 		return nil, err
@@ -277,24 +234,14 @@ func (a *FJAdapter) Select() (map[string]any, error) {
 
 	oldest := items[0]
 	for _, item := range items[1:] {
-		if c, ok := item["created_at"].(string); ok {
-			if o, ok := oldest["created_at"].(string); ok && c < o {
+		if c := item.CreatedAt; c != "" {
+			if o := oldest.CreatedAt; o != "" && c < o {
 				oldest = item
 			}
 		}
 	}
 
-	result := map[string]any{
-		"id":    oldest["number"],
-		"title": oldest["title"],
-		"body":  oldest["body"],
-		"url":   oldest["html_url"],
-		"repo":  a.Config.Repo,
-	}
-	if labels, ok := oldest["labels"].([]any); ok {
-		result["labels"] = labelNames(labels)
-	}
-	return result, nil
+	return &oldest, nil
 }
 
 func (a *FJAdapter) Create() (string, error) {
@@ -305,10 +252,10 @@ func (a *FJAdapter) Create() (string, error) {
 		return "", err
 	}
 	if a.Config.Title == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "title"}
+		return "", cli.FatalMissing.With("title")
 	}
 	if a.Config.Body == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "body"}
+		return "", cli.FatalMissing.With("body")
 	}
 	path, err := a.repoPath("/issues")
 	if err != nil {
@@ -337,7 +284,7 @@ func (a *FJAdapter) Comment() (string, error) {
 		return "", err
 	}
 	if a.Config.CommentBody == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "comment_body"}
+		return "", cli.FatalMissing.With("comment_body")
 	}
 	path, err := a.repoPath("/issues/" + url.PathEscape(a.Config.ID) + "/comments")
 	if err != nil {
@@ -436,11 +383,28 @@ func (a *FJAdapter) setIssueState(state string) error {
 	return err
 }
 
+func (a *FJAdapter) CreateLabel() error {
+	if err := a.requireRepo(); err != nil {
+		return err
+	}
+	label := a.Config.Label
+	if label == "" {
+		label = "rincon"
+	}
+	path, err := a.repoPath("/labels")
+	if err != nil {
+		return err
+	}
+	_, _, err = a.api(http.MethodPost, path, nil, map[string]any{"name": label, "color": "#0075ca"}, nil)
+	return err
+}
+
 func (a *FJAdapter) Capabilities() Capabilities {
 	return Capabilities{
 		Issues:       true,
 		PullRequests: false,
 		Labels:       true,
+		CreateLabel:  true,
 		Comments:     true,
 		AuthCheck:    true,
 		RepoList:     true,
@@ -450,31 +414,16 @@ func (a *FJAdapter) Capabilities() Capabilities {
 func (a *FJAdapter) DryRunCreate() map[string]any {
 	cfg := a.Config
 	return map[string]any{
-		"forge":    cfg.Forge,
+		"forge":    cfg.Forge.String(),
 		"host":     cfg.Host,
-		"cli":      cfg.CLI,
-		"artifact": "issue",
+		"cli":      cfg.CLI.String(),
+		"artifact": cfg.Artifact.String(),
 		"action":   "create",
 		"dry_run":  true,
 		"repo":     cfg.Repo,
 		"title":    cfg.Title,
 		"body":     a.BodyWithMarker(),
 		"label":    cfg.Label,
-	}
-}
-
-func (a *FJAdapter) DryRunComment() map[string]any {
-	cfg := a.Config
-	return map[string]any{
-		"forge":    cfg.Forge,
-		"host":     cfg.Host,
-		"cli":      cfg.CLI,
-		"artifact": cfg.Artifact,
-		"action":   "comment",
-		"dry_run":  true,
-		"repo":     cfg.Repo,
-		"id":       cfg.ID,
-		"body":     cfg.CommentBody,
 	}
 }
 
@@ -511,18 +460,6 @@ func (a *FJAdapter) labelIDs() (labelChangeIDs, error) {
 		return ids
 	}
 	return labelChangeIDs{add: resolve(a.Config.Add), remove: resolve(a.Config.Remove)}, nil
-}
-
-func labelNames(labels []any) []string {
-	names := make([]string, 0, len(labels))
-	for _, l := range labels {
-		if m, ok := l.(map[string]any); ok {
-			if n, ok := m["name"].(string); ok {
-				names = append(names, n)
-			}
-		}
-	}
-	return names
 }
 
 func numberInt64(v any) (int64, bool) {

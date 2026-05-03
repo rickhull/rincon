@@ -31,12 +31,10 @@ func main() {
 		os.Exit(0)
 	}
 
-	// gh api /installation/repositories
-	if args[0] == "api" && len(args) >= 2 && strings.HasPrefix(args[1], "/installation/repositories") {
-		resp := map[string]any{
-			"repositories": []map[string]string{
-				{"full_name": "testorg/testrepo"},
-			},
+		// gh api /user/repos
+	if args[0] == "api" && len(args) >= 2 && strings.HasPrefix(args[1], "/user/repos") {
+		resp := []map[string]string{
+			{"full_name": "testorg/testrepo"},
 		}
 		fmt.Println(string(mustMarshal(resp)))
 		os.Exit(0)

@@ -2,9 +2,6 @@
 # rincon-loop — select a work item, run an agent, report results
 set -eu
 
-RINCON_ROOT="${RINCON_ROOT:-$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)}"
-export RINCON_ROOT
-
 REPO="${RINCON_REPO:?RINCON_REPO required}"
 TASK="${RINCON_RUN_TASK:-task_cwd_list.txt}"
 

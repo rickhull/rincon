@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,62 +8,15 @@ import (
 	"github.com/rickhull/rincon/internal/diagnostics"
 )
 
-func (a *GLabAdapter) capture(name string, args ...string) (int, string, string) {
-	res, err := a.Runner.Run(context.Background(), name, args...)
-	if err != nil {
-		return -1, res.Stdout, res.Stderr
-	}
-	return res.ExitCode, res.Stdout, res.Stderr
+func (a *GLabAdapter) StatusBase() StatusBaseReport {
+	return a.baseAdapter.StatusBase(a.RepoSelector())
 }
 
-func (a *GLabAdapter) StatusBase() map[string]any {
-	repoPresent := a.Config.Repo != ""
-	repoSel := ""
-	if repoPresent {
-		repoSel = a.RepoSelector()
-	}
-	return map[string]any{
-		"forge":         a.Config.Forge,
-		"host":          a.Config.Host,
-		"cli":           a.Config.CLI,
-		"artifact":      a.Config.Artifact,
-		"action":        "",
-		"repo":          a.Config.Repo,
-		"repo_selector": repoSel,
-		"label":         a.Config.Label,
-		"marker":        a.MarkerText(),
-		"repo_present":  repoPresent,
-	}
+func (a *GLabAdapter) StatusTools() StatusToolsReport {
+	return a.baseAdapter.StatusTools("glab", "jq", "git")
 }
 
-func (a *GLabAdapter) StatusTools() map[string]any {
-	toolInfo := func(name string) map[string]any {
-		p := diagnostics.CmdPath(name)
-		found := p != ""
-		info := map[string]any{
-			"found": found,
-			"path":  p,
-		}
-		if !found {
-			info["status"] = 127
-			return info
-		}
-		exitCode, out, errStr := a.capture(name, "--version")
-		version := strings.Split(out, "\n")[0]
-		info["status"] = exitCode
-		info["version"] = version
-		info["stderr"] = strings.TrimRight(errStr, "\n")
-		return info
-	}
-
-	return map[string]any{
-		"glab": toolInfo("glab"),
-		"jq":   toolInfo("jq"),
-		"git":  toolInfo("git"),
-	}
-}
-
-func (a *GLabAdapter) VerifyAuth() map[string]any {
+func (a *GLabAdapter) VerifyAuth() AuthReport {
 	host := a.Config.Host
 	if host == "" {
 		host = "gitlab.com"
@@ -72,76 +24,30 @@ func (a *GLabAdapter) VerifyAuth() map[string]any {
 
 	glabPath := diagnostics.CmdPath("glab")
 	if glabPath == "" {
-		return map[string]any{
-			"host":   host,
-			"ok":     false,
-			"status": 127,
-			"error":  "glab not found",
-		}
+		return AuthReport{Host: host, OK: false, Status: 127, Error: "glab not found"}
 	}
 
 	exitCode, out, errStr := a.capture("glab", "auth", "status")
-
-	return map[string]any{
-		"host":   host,
-		"ok":     exitCode == 0,
-		"status": exitCode,
-		"stdout": strings.TrimRight(out, "\n"),
-		"stderr": strings.TrimRight(errStr, "\n"),
+	return AuthReport{
+		Host:   host,
+		OK:     exitCode == 0,
+		Status: exitCode,
+		Stdout: strings.TrimRight(out, "\n"),
+		Stderr: strings.TrimRight(errStr, "\n"),
 	}
 }
 
-func (a *GLabAdapter) VerifyGit() map[string]any {
-	gitPath := diagnostics.CmdPath("git")
-	if gitPath == "" {
-		return map[string]any{
-			"found":  false,
-			"status": 127,
-			"error":  "git not found",
-		}
-	}
-
-	insideStatus, insideOut, insideErr := a.capture("git", "rev-parse", "--is-inside-work-tree")
-	insideStr := strings.Split(insideOut, "\n")[0]
-
-	branchStatus, branchOut, branchErr := a.capture("git", "branch", "--show-current")
-	originStatus, originOut, originErr := a.capture("git", "remote", "get-url", "origin")
-
-	insideWorkTree := insideStatus == 0 && insideStr == "true"
-
-	return map[string]any{
-		"found":            true,
-		"inside_work_tree": insideWorkTree,
-		"inside_status":    insideStatus,
-		"branch_status":    branchStatus,
-		"origin_status":    originStatus,
-		"branch":           strings.Split(branchOut, "\n")[0],
-		"origin":           strings.Split(originOut, "\n")[0],
-		"stderr": map[string]string{
-			"inside": strings.TrimRight(insideErr, "\n"),
-			"branch": strings.TrimRight(branchErr, "\n"),
-			"origin": strings.TrimRight(originErr, "\n"),
-		},
-	}
+func (a *GLabAdapter) VerifyGit() GitReport {
+	return a.baseAdapter.VerifyGit()
 }
 
-func (a *GLabAdapter) VerifyRepo() map[string]any {
+func (a *GLabAdapter) VerifyRepo() RepoReport {
 	if a.Config.Repo == "" {
-		return map[string]any{
-			"repo_present": false,
-			"ok":           false,
-			"error":        "repo not provided",
-		}
+		return RepoReport{RepoPresent: false, OK: false, Error: "repo not provided"}
 	}
 
 	if diagnostics.CmdPath("glab") == "" {
-		return map[string]any{
-			"repo_present": true,
-			"repo":         a.Config.Repo,
-			"ok":           false,
-			"status":       127,
-			"error":        "glab not found",
-		}
+		return RepoReport{RepoPresent: true, Repo: map[string]any{"name": a.Config.Repo}, OK: false, Status: 127, Error: "glab not found"}
 	}
 
 	repoArg := a.RepoSelector()
@@ -149,59 +55,30 @@ func (a *GLabAdapter) VerifyRepo() map[string]any {
 
 	if err == nil {
 		var repoJSON map[string]any
-		if jsonErr := json.Unmarshal([]byte(out), &repoJSON); jsonErr == nil {
-			return map[string]any{
-				"repo_present":  true,
-				"ok":            true,
-				"repo_selector": repoArg,
-				"repo":          repoJSON,
-			}
+		jsonErr := json.Unmarshal([]byte(out), &repoJSON)
+		if jsonErr == nil {
+			return RepoReport{RepoPresent: true, OK: true, RepoSelector: repoArg, Repo: repoJSON}
 		}
-		return map[string]any{
-			"repo_present":  true,
-			"ok":            true,
-			"repo_selector": repoArg,
-		}
+		return RepoReport{RepoPresent: true, OK: false, RepoSelector: repoArg, Error: jsonErr.Error()}
 	}
 
-	return map[string]any{
-		"repo_present":  true,
-		"ok":           false,
-		"repo_selector": repoArg,
-		"stderr":        out,
-	}
+	return RepoReport{RepoPresent: true, OK: false, RepoSelector: repoArg, Stderr: out}
 }
 
-func (a *GLabAdapter) VerifyLabel() map[string]any {
+func (a *GLabAdapter) VerifyLabel() LabelReport {
 	if a.Config.Repo == "" {
-		return map[string]any{
-			"repo_present": false,
-			"label":        a.Config.Label,
-			"ok":           false,
-			"error":        "repo not provided",
-		}
+		return LabelReport{RepoPresent: false, Label: a.Config.Label, OK: false, Error: "repo not provided"}
 	}
 
 	if a.Config.Label == "" {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   false,
-			"ok":           false,
-			"error":        "label not configured",
-		}
+		return LabelReport{RepoPresent: true, Configured: false, OK: false, Error: "label not configured"}
 	}
 
 	repoArg := a.RepoSelector()
 	out, err := a.glab("label", "list", "--repo", repoArg, "--output", "json")
 
 	if err != nil {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   true,
-			"ok":           false,
-			"label":        a.Config.Label,
-			"stderr":       out,
-		}
+		return LabelReport{RepoPresent: true, Configured: true, OK: false, Label: a.Config.Label, Stderr: out}
 	}
 
 	if out == "" {
@@ -210,13 +87,7 @@ func (a *GLabAdapter) VerifyLabel() map[string]any {
 
 	var labels []map[string]any
 	if jsonErr := json.Unmarshal([]byte(out), &labels); jsonErr != nil {
-		return map[string]any{
-			"repo_present": true,
-			"configured":   true,
-			"ok":           false,
-			"label":        a.Config.Label,
-			"error":        jsonErr.Error(),
-		}
+		return LabelReport{RepoPresent: true, Configured: true, OK: false, Label: a.Config.Label, Error: jsonErr.Error()}
 	}
 
 	exists := false
@@ -226,25 +97,11 @@ func (a *GLabAdapter) VerifyLabel() map[string]any {
 		}
 	}
 
-	return map[string]any{
-		"repo_present": true,
-		"configured":   true,
-		"ok":           true,
-		"label":        a.Config.Label,
-		"exists":       exists,
-		"labels":       labels,
-	}
+	return LabelReport{RepoPresent: true, Configured: true, OK: true, Label: a.Config.Label, Exists: exists, Labels: labels}
 }
 
-func (a *GLabAdapter) VerifyAll() map[string]any {
-	return map[string]any{
-		"base":  a.StatusBase(),
-		"tools": a.StatusTools(),
-		"auth":  a.VerifyAuth(),
-		"git":   a.VerifyGit(),
-		"repo":  a.VerifyRepo(),
-		"label": a.VerifyLabel(),
-	}
+func (a *GLabAdapter) VerifyAll() VerifyAllReport {
+	return assembleVerifyAll(a.StatusBase(), a.StatusTools(), a.VerifyAuth(), a.VerifyGit(), a.VerifyRepo(), a.VerifyLabel())
 }
 
 func (a *GLabAdapter) ListRepos() ([]string, error) {

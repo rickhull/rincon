@@ -1,24 +1,18 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/rickhull/rincon/internal/cli"
 )
 
 type GHAdapter struct {
-	Config *cli.Config
-	Runner Runner
+	baseAdapter
 }
 
 func NewGHAdapter(cfg *cli.Config, runner Runner) *GHAdapter {
-	if runner == nil {
-		runner = ExecRunner{}
-	}
-	return &GHAdapter{Config: cfg, Runner: runner}
+	return &GHAdapter{baseAdapter: newBaseAdapter(cfg, runner)}
 }
 
 func (a *GHAdapter) RepoSelector() string {
@@ -31,58 +25,19 @@ func (a *GHAdapter) RepoSelector() string {
 
 func (a *GHAdapter) ArtifactSubcommand() (string, error) {
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return "pr", nil
-	case "issue":
+	case cli.ArtifactIssue:
 		return "issue", nil
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
-}
-
-func (a *GHAdapter) MarkerText() string {
-	if a.Config.Marker != "" {
-		return a.Config.Marker
-	}
-	return fmt.Sprintf("<!-- rincon: forge=%s host=%s cli=%s artifact=%s -->",
-		a.Config.Forge, a.Config.Host, a.Config.CLI, a.Config.Artifact)
-}
-
-func (a *GHAdapter) BodyWithMarker() string {
-	marker := a.MarkerText()
-	if a.Config.Body != "" {
-		return a.Config.Body + "\n\n" + marker
-	}
-	return marker
-}
-
-func (a *GHAdapter) requireRepo() error {
-	if a.Config.Repo == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "repo"}
-	}
-	return nil
-}
-
-func (a *GHAdapter) requireID() error {
-	if a.Config.ID == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "id"}
-	}
-	return nil
 }
 
 // gh runs the gh CLI and returns combined output on failure, trimmed stdout on success.
-func (a *GHAdapter) gh(args ...string) (string, error) {
-	res, err := a.Runner.Run(context.Background(), "gh", args...)
-	if err != nil {
-		return res.Stdout + res.Stderr, err
-	}
-	if res.ExitCode != 0 {
-		return res.Stdout + res.Stderr, fmt.Errorf("gh exited %d", res.ExitCode)
-	}
-	return strings.TrimRight(res.Stdout, "\n"), nil
-}
+func (a *GHAdapter) gh(args ...string) (string, error) { return a.runCLI("gh", args...) }
 
-func (a *GHAdapter) Read() (map[string]any, error) {
+func (a *GHAdapter) Read() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -97,9 +52,9 @@ func (a *GHAdapter) Read() (map[string]any, error) {
 
 	var fields string
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		fields = "number,title,body,state,url,headRefName,baseRefName,labels"
-	case "issue":
+	case cli.ArtifactIssue:
 		fields = "number,title,body,state,url,labels"
 	}
 
@@ -112,10 +67,10 @@ func (a *GHAdapter) Read() (map[string]any, error) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		return nil, fmt.Errorf("json parse: %w", err)
 	}
-	return result, nil
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, result), nil
 }
 
-func (a *GHAdapter) List() ([]map[string]any, error) {
+func (a *GHAdapter) List() ([]Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -127,13 +82,13 @@ func (a *GHAdapter) List() ([]map[string]any, error) {
 
 	var fields string
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		fields = "number,title,state,headRefName,url"
-	case "issue":
+	case cli.ArtifactIssue:
 		fields = "number,title,state,url"
 	}
 
-	args := []string{subcmd, "list", "--repo", repoArg, "--state", a.Config.State,
+	args := []string{subcmd, "list", "--repo", repoArg, "--state", a.Config.State.String(),
 		"--limit", fmt.Sprintf("%d", a.Config.Limit), "--json", fields}
 	if a.Config.Label != "" {
 		args = append(args, "--label", a.Config.Label)
@@ -148,10 +103,10 @@ func (a *GHAdapter) List() ([]map[string]any, error) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		return nil, fmt.Errorf("json parse: %w", err)
 	}
-	return result, nil
+	return artifactSliceFromMaps(a.Config.Artifact, a.Config.Repo, result), nil
 }
 
-func (a *GHAdapter) Select() (map[string]any, error) {
+func (a *GHAdapter) Select() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -162,7 +117,7 @@ func (a *GHAdapter) Select() (map[string]any, error) {
 	}
 	state := a.Config.State
 	if state == "" {
-		state = "open"
+		state = cli.StateOpen
 	}
 	limit := a.Config.Limit
 	if limit == 0 {
@@ -170,7 +125,7 @@ func (a *GHAdapter) Select() (map[string]any, error) {
 	}
 
 	out, err := a.gh("issue", "list", "--repo", repoArg,
-		"--state", state, "--label", label,
+		"--state", state.String(), "--label", label,
 		"--limit", fmt.Sprintf("%d", limit),
 		"--json", "number,title,body,labels,createdAt,url")
 	if err != nil {
@@ -194,25 +149,7 @@ func (a *GHAdapter) Select() (map[string]any, error) {
 		}
 	}
 
-	result := map[string]any{
-		"id":    oldest["number"],
-		"title": oldest["title"],
-		"body":  oldest["body"],
-		"url":   oldest["url"],
-		"repo":  a.Config.Repo,
-	}
-	if labels, ok := oldest["labels"].([]any); ok {
-		names := make([]string, 0, len(labels))
-		for _, l := range labels {
-			if m, ok := l.(map[string]any); ok {
-				if n, ok := m["name"].(string); ok {
-					names = append(names, n)
-				}
-			}
-		}
-		result["labels"] = names
-	}
-	return result, nil
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, oldest), nil
 }
 
 func (a *GHAdapter) Create() (string, error) {
@@ -220,19 +157,19 @@ func (a *GHAdapter) Create() (string, error) {
 		return "", err
 	}
 	if a.Config.Title == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "title"}
+		return "", cli.FatalMissing.With("title")
 	}
 	if a.Config.Body == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "body"}
+		return "", cli.FatalMissing.With("body")
 	}
 
 	effectiveBody := a.BodyWithMarker()
 	repoArg := a.RepoSelector()
 
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		if a.Config.HeadBranch == "" {
-			return "", &cli.FatalError{Code: cli.FatalMissing, Message: "head_branch"}
+			return "", cli.FatalMissing.With("head_branch")
 		}
 		args := []string{"pr", "create", "--repo", repoArg,
 			"--base", a.Config.BaseBranch, "--head", a.Config.HeadBranch,
@@ -242,7 +179,7 @@ func (a *GHAdapter) Create() (string, error) {
 		}
 		return a.gh(args...)
 
-	case "issue":
+	case cli.ArtifactIssue:
 		args := []string{"issue", "create", "--repo", repoArg,
 			"--title", a.Config.Title, "--body", effectiveBody}
 		if a.Config.Label != "" {
@@ -251,7 +188,7 @@ func (a *GHAdapter) Create() (string, error) {
 		return a.gh(args...)
 
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
 }
 
@@ -263,7 +200,7 @@ func (a *GHAdapter) Comment() (string, error) {
 		return "", err
 	}
 	if a.Config.CommentBody == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "comment_body"}
+		return "", cli.FatalMissing.With("comment_body")
 	}
 	subcmd, err := a.ArtifactSubcommand()
 	if err != nil {
@@ -355,11 +292,25 @@ func (a *GHAdapter) Reopen() error {
 	return err
 }
 
+func (a *GHAdapter) CreateLabel() error {
+	if err := a.requireRepo(); err != nil {
+		return err
+	}
+	label := a.Config.Label
+	if label == "" {
+		label = "rincon"
+	}
+	repoArg := a.RepoSelector()
+	_, err := a.gh("label", "create", label, "--repo", repoArg, "--force")
+	return err
+}
+
 func (a *GHAdapter) Capabilities() Capabilities {
 	return Capabilities{
 		Issues:       true,
 		PullRequests: true,
 		Labels:       true,
+		CreateLabel:  true,
 		Comments:     true,
 		AuthCheck:    true,
 		RepoList:     true,

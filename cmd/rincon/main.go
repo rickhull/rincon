@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 
 	"github.com/rickhull/rincon/internal/adapter"
-	"github.com/rickhull/rincon/internal/cli"
 	"github.com/rickhull/rincon/internal/auth"
+	"github.com/rickhull/rincon/internal/capabilities"
+	"github.com/rickhull/rincon/internal/cli"
+	"github.com/rickhull/rincon/internal/config"
 	"github.com/rickhull/rincon/internal/diagnostics"
 	"github.com/rickhull/rincon/internal/forge"
 	"github.com/rickhull/rincon/internal/harness"
@@ -17,39 +18,41 @@ import (
 
 type actionHandler func(*cli.Config, *json.Encoder) int
 
-var actionHandlers = map[string]actionHandler{
-	"tools":        runTools,
-	"diagnostics":  runDiagnostics,
-	"mint_token":   runMintToken,
-	"shell":        runShell,
-	"setup_wizard": runSetupWizard,
-	"ensure_setup": runEnsureSetup,
-	"start_over":   runStartOver,
-	"create":       runCreate,
-	"comment":      runComment,
-	"read":         runRead,
-	"list":         runList,
-	"select":       runSelect,
-	"update":       runUpdate,
-	"label":        runLabel,
-	"close":        runClose,
-	"reopen":       runReopen,
-	"verify_auth":  runVerifyAuth,
-	"verify_git":   runVerifyGit,
-	"verify_repo":  runVerifyRepo,
-	"verify_label": runVerifyLabel,
-	"verify_all":   runVerifyAll,
-	"list_repos":   runListRepos,
-	"run":          runHarnessTask,
-	"run_check":    runHarnessCheck,
-}
-
-var routeActions = map[string]bool{
-	"create": true, "comment": true, "read": true, "list": true,
-	"select": true, "update": true, "label": true, "close": true,
-	"reopen": true, "verify": true, "verify_auth": true,
-	"verify_git": true, "verify_repo": true, "verify_label": true,
-	"verify_all": true, "list_repos": true,
+var actionHandlers = map[cli.ActionName]actionHandler{
+	cli.ActionTools:        runTools,
+	cli.ActionDiagnostics:  runDiagnostics,
+	cli.ActionCapabilities: runCapabilities,
+	cli.ActionForge:         runForge,
+	cli.ActionEnableForge:  runEnableForge,
+	cli.ActionDisableForge: runDisableForge,
+	cli.ActionDetectForge:  runDetectForge,
+	cli.ActionInitForge:    runInitForge,
+	cli.ActionUpdateForge:  runUpdateForge,
+	cli.ActionMintToken:   runMintToken,
+	cli.ActionShell:       runShell,
+	cli.ActionSetupWizard: runSetupWizard,
+	cli.ActionEnsureSetup: runEnsureSetup,
+	cli.ActionStartOver:   runStartOver,
+	cli.ActionCreate:      runCreate,
+	cli.ActionComment:     runComment,
+	cli.ActionRead:        runRead,
+	cli.ActionList:        runList,
+	cli.ActionSelect:      runSelect,
+	cli.ActionUpdate:      runUpdate,
+	cli.ActionLabel:       runLabel,
+	cli.ActionCreateLabel: runCreateLabel,
+	cli.ActionClose:       runClose,
+	cli.ActionReopen:      runReopen,
+	cli.ActionVerifyAuth:  runVerifyAuth,
+	cli.ActionVerifyGit:   runVerifyGit,
+	cli.ActionVerifyRepo:  runVerifyRepo,
+	cli.ActionVerifyLabel: runVerifyLabel,
+	cli.ActionVerifyAll:   runVerifyAll,
+	cli.ActionListRepos:   runListRepos,
+	cli.ActionRun:          runHarnessTask,
+	cli.ActionRunCheck:     runHarnessCheck,
+	cli.ActionDo:           runDo,
+	cli.ActionEnableGemini: runEnableGemini,
 }
 
 func main() {
@@ -62,47 +65,28 @@ func run(args []string) int {
 		return 0
 	}
 
-	action := args[0]
+	action := cli.ActionName(args[0])
 	rest := args[1:]
 
-	if action == "forge" {
-		return forge.Run(rest, os.Stdout, os.Stderr)
+	// "run check" → run_check
+	if action == cli.ActionRun && len(rest) > 0 && rest[0] == "check" {
+		action = cli.ActionRunCheck
+		rest = rest[1:]
 	}
 
-	if action == "token" {
+	if action == "" {
+		return 0
+	}
+	if action == cli.ActionToken {
 		return runToken(rest)
 	}
 
-	switch action {
-	case "auth":
-		if len(rest) == 0 || strings.Contains(rest[0], "=") {
-			fmt.Fprintf(os.Stderr, "rincon: %s: subcommand for auth\n", cli.FatalMissing)
-			return 1
-		}
-		sub := rest[0]
-		rest = rest[1:]
-		normalized, err := cli.NormalizeAction("auth", sub)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		action = normalized
-
-
-	case "run":
-		if len(rest) > 0 && rest[0] == "check" {
-			rest = rest[1:]
-			action = "run_check"
-		}
-	}
-
-	_, cfg, err := cli.ParseArgs(append([]string{action}, rest...))
+	_, cfg, err := cli.ParseArgs(append([]string{string(action)}, rest...))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-
-	if !cli.IsWord(action) {
+	if !cli.IsWord(string(action)) {
 		fmt.Fprintf(os.Stderr, "rincon: %s: action=%s\n", cli.FatalBadArg, action)
 		return 1
 	}
@@ -112,14 +96,25 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "rincon: %s: action=%s\n", cli.FatalUnsupported, action)
 		return 1
 	}
-
-	if routeActions[action] {
+	if shouldResolveForgeDefaults(action) {
 		if err := forge.ResolveDefaults(&cfg); err != nil {
 			return fail(err)
 		}
 	}
 
 	return handler(&cfg, json.NewEncoder(os.Stdout))
+}
+
+func shouldResolveForgeDefaults(action cli.ActionName) bool {
+	switch action {
+	case cli.ActionCreate, cli.ActionComment, cli.ActionRead, cli.ActionList, cli.ActionSelect,
+		cli.ActionUpdate, cli.ActionLabel, cli.ActionCreateLabel, cli.ActionClose, cli.ActionReopen,
+		cli.ActionVerifyAuth, cli.ActionVerifyGit, cli.ActionVerifyRepo,
+		cli.ActionVerifyLabel, cli.ActionVerifyAll, cli.ActionListRepos:
+		return true
+	default:
+		return false
+	}
 }
 
 func getAdapter(cfg *cli.Config) adapter.Adapter {
@@ -141,12 +136,197 @@ func runTools(_ *cli.Config, _ *json.Encoder) int {
 	return 0
 }
 
+func runForge(cfg *cli.Config, _ *json.Encoder) int {
+	items, err := filterForges(cfg)
+	if err != nil {
+		return fail(err)
+	}
+
+	if cfg.Forge != "" {
+		if len(items) == 0 {
+			fmt.Fprintf(os.Stderr, "rincon: unknown forge: %s\n", cfg.Forge)
+			return 1
+		}
+		printForgeDetail(items[0])
+		return 0
+	}
+
+	for _, item := range items {
+		cliName := string(item.CLI)
+		if cliName == "" {
+			cliName = "-"
+		}
+		fmt.Fprintf(os.Stdout, "%s: %s (%s)\n", item.Key, item.Hostname, cliName)
+	}
+	return 0
+}
+
+func filterForges(cfg *cli.Config) ([]forge.Metadata, error) {
+	items, err := forge.All()
+	if err != nil {
+		return nil, err
+	}
+
+	var enabledSet map[string]bool
+	if cfg.Filter == "enabled" {
+		enabled, _ := forge.Enabled()
+		enabledSet = make(map[string]bool, len(enabled))
+		for _, k := range enabled {
+			enabledSet[k] = true
+		}
+	}
+
+	var filtered []forge.Metadata
+	for _, item := range items {
+		if cfg.Forge != "" && item.Key != cfg.Forge {
+			continue
+		}
+		if cfg.CLI != "" && item.CLI != cfg.CLI {
+			continue
+		}
+		if cfg.Host != "" && item.Hostname != cfg.Host {
+			continue
+		}
+		if enabledSet != nil && !enabledSet[string(item.Key)] {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered, nil
+}
+
+func printForgeDetail(item forge.Metadata) {
+	fmt.Fprintf(os.Stdout, "%s.hostname=%s\n", item.Key, item.Hostname)
+	if item.Name != "" {
+		fmt.Fprintf(os.Stdout, "%s.name=%s\n", item.Key, item.Name)
+	}
+	if item.CLI != "" {
+		fmt.Fprintf(os.Stdout, "%s.cli=%s\n", item.Key, item.CLI)
+	}
+}
+
+func runDetectForge(_ *cli.Config, _ *json.Encoder) int {
+	candidates, err := diagnostics.DetectForge()
+	if err != nil {
+		return fail(err)
+	}
+	switch len(candidates) {
+	case 0:
+		fmt.Fprintln(os.Stderr, "rincon: no known forge found in git remotes")
+		return 1
+	case 1:
+		fmt.Fprintln(os.Stdout, "detected (unambiguous):")
+	default:
+		fmt.Fprintf(os.Stdout, "detected (%d candidates, selected by priority):\n", len(candidates))
+	}
+	sel := diagnostics.SelectForge(candidates)
+	fmt.Fprintf(os.Stdout, "  remote:   %s\n", sel.Remote)
+	fmt.Fprintf(os.Stdout, "  url:      %s\n", sel.URL)
+	fmt.Fprintf(os.Stdout, "  forge:    %s\n", sel.Forge.Key)
+	fmt.Fprintf(os.Stdout, "  repo:     %s\n", sel.Repo)
+	fmt.Fprintln(os.Stdout, "")
+	fmt.Fprintln(os.Stdout, "proposed [forge] for .rincon.toml:")
+	fmt.Fprintf(os.Stdout, "  forge = %q\n", sel.Forge.Key)
+	fmt.Fprintf(os.Stdout, "  repo  = %q\n", sel.Repo)
+	return 0
+}
+
+func runInitForge(_ *cli.Config, _ *json.Encoder) int {
+	candidates, err := diagnostics.DetectForge()
+	if err != nil {
+		return fail(err)
+	}
+	if len(candidates) == 0 {
+		fmt.Fprintln(os.Stderr, "rincon: no known forge found in git remotes; use update_forge to set manually")
+		return 1
+	}
+	sel := diagnostics.SelectForge(candidates)
+
+	cfg, err := config.Read(config.Filename)
+	if err != nil {
+		return fail(err)
+	}
+	if cfg.Forge == nil {
+		cfg.Forge = &config.ForgeConfig{}
+	}
+	cfg.Forge.Forge = string(sel.Forge.Key)
+	cfg.Forge.Repo = sel.Repo
+
+	if err := config.Write(config.Filename, cfg); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(os.Stdout, "wrote [forge] to %s\n", config.Filename)
+	fmt.Fprintf(os.Stdout, "  forge = %q\n", cfg.Forge.Forge)
+	fmt.Fprintf(os.Stdout, "  repo  = %q\n", cfg.Forge.Repo)
+	return 0
+}
+
+func runUpdateForge(cfg *cli.Config, _ *json.Encoder) int {
+	rcfg, err := config.Read(config.Filename)
+	if err != nil {
+		return fail(err)
+	}
+	if rcfg.Forge == nil {
+		rcfg.Forge = &config.ForgeConfig{}
+	}
+	if cfg.Forge != "" {
+		rcfg.Forge.Forge = string(cfg.Forge)
+	}
+	if cfg.Host != "" {
+		rcfg.Forge.Hostname = cfg.Host
+	}
+	if cfg.CLI != "" {
+		rcfg.Forge.CLI = string(cfg.CLI)
+	}
+	if cfg.Repo != "" {
+		rcfg.Forge.Repo = cfg.Repo
+	}
+	if cfg.Label != "" {
+		rcfg.Forge.Label = cfg.Label
+	}
+	if err := config.Write(config.Filename, rcfg); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(os.Stdout, "updated [forge] in %s\n", config.Filename)
+	return 0
+}
+
+func runEnableForge(cfg *cli.Config, _ *json.Encoder) int {
+	if cfg.Forge == "" {
+		fmt.Fprintln(os.Stderr, "rincon: forge= required for enable_forge")
+		return 1
+	}
+	if err := forge.Enable(string(cfg.Forge)); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func runDisableForge(cfg *cli.Config, _ *json.Encoder) int {
+	if cfg.Forge == "" {
+		fmt.Fprintln(os.Stderr, "rincon: forge= required for disable_forge")
+		return 1
+	}
+	if err := forge.Disable(string(cfg.Forge)); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
 func runDiagnostics(cfg *cli.Config, _ *json.Encoder) int {
 	diagnostics.PrintDiagnostics(os.Stdout, cfg)
 	return 0
 }
 
+func runCapabilities(_ *cli.Config, _ *json.Encoder) int {
+	capabilities.PrintReport(os.Stdout, capabilities.Probe())
+	return 0
+}
+
 func runMintToken(cfg *cli.Config, _ *json.Encoder) int {
+	if cfg.CLI != "" && cfg.CLI != cli.CLIGitHub {
+		return fail(fmt.Errorf("mint_token requires cli=gh"))
+	}
 	token, err := auth.MintToken(cfg.Repo)
 	if err != nil {
 		return fail(err)
@@ -157,7 +337,7 @@ func runMintToken(cfg *cli.Config, _ *json.Encoder) int {
 
 // runToken handles `rincon token forge=<forge> value=<token>` or `rincon token cli=<cli> value=<token>`.
 func runToken(args []string) int {
-	_, cfg, err := cli.ParseArgs(append([]string{"token"}, args...))
+	_, cfg, err := cli.ParseArgs(append([]string{string(cli.ActionToken)}, args...))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -165,16 +345,16 @@ func runToken(args []string) int {
 
 	var forgeKey string
 	if cfg.Forge != "" {
-		forgeKey = cfg.Forge
+		forgeKey = cfg.Forge.String()
 	} else if cfg.CLI != "" {
 		// Look up forge by CLI name
-		keys, err := forge.KeysByField("cli", cfg.CLI)
+		keys, err := forge.KeysByField(forge.FieldCLI, cfg.CLI.String())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		if len(keys) == 0 {
-			fmt.Fprintf(os.Stderr, "no forge found for cli=%s\n", cfg.CLI)
+			fmt.Fprintf(os.Stderr, "no forge found for cli=%s\n", cfg.CLI.String())
 			return 1
 		}
 		forgeKey = keys[0]
@@ -196,7 +376,10 @@ func runToken(args []string) int {
 	return 0
 }
 
-func runShell(_ *cli.Config, _ *json.Encoder) int {
+func runShell(cfg *cli.Config, _ *json.Encoder) int {
+	if cfg.CLI != "" && cfg.CLI != cli.CLIGitHub {
+		return fail(fmt.Errorf("shell requires cli=gh"))
+	}
 	token, err := auth.EnsureToken()
 	if err != nil {
 		return fail(err)
@@ -331,6 +514,13 @@ func runVerifyRepo(cfg *cli.Config, enc *json.Encoder) int {
 	return 0
 }
 
+func runCreateLabel(cfg *cli.Config, _ *json.Encoder) int {
+	if err := getAdapter(cfg).CreateLabel(); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
 func runVerifyLabel(cfg *cli.Config, enc *json.Encoder) int {
 	_ = enc.Encode(getAdapter(cfg).VerifyLabel())
 	return 0
@@ -359,6 +549,24 @@ func runHarnessTask(cfg *cli.Config, _ *json.Encoder) int {
 
 func runHarnessCheck(cfg *cli.Config, _ *json.Encoder) int {
 	if err := harness.RunCheck(cfg, os.Stdout); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func runDo(cfg *cli.Config, _ *json.Encoder) int {
+	if err := harness.RunDo(cfg, os.Stdout); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func runEnableGemini(cfg *cli.Config, _ *json.Encoder) int {
+	repoPath := cfg.RepoPath
+	if repoPath == "" {
+		repoPath, _ = os.Getwd()
+	}
+	if err := harness.EnableGemini(repoPath, os.Stdout); err != nil {
 		return fail(err)
 	}
 	return 0

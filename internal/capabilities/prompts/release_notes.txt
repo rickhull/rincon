@@ -1,0 +1,29 @@
+Write release notes for the diff below. The reader is a user of the project, not a contributor — they care about behavior changes, not refactors.
+
+Format as markdown with these sections, in order. Skip any section that would be empty.
+
+## Highlights
+One or two sentences naming the most important changes for users.
+
+## New features
+- **<feature name>** — one-sentence description of the user-visible behavior.
+
+## Improvements
+- Smaller user-visible improvements (performance, ergonomics, error messages).
+
+## Bug fixes
+- Each fix in one line, naming the broken behavior and that it now works.
+
+## Breaking changes
+- Anything that requires user action. Be explicit about what breaks and how to migrate.
+
+## Internal
+A single one-line summary of refactors, cleanup, dep bumps. Do not enumerate.
+
+Rules:
+- User-facing voice. "You can now ..." not "We added ...".
+- Do not list every commit. Group related changes.
+- If the diff is internal-only, say so in Highlights and stop.
+
+The diff follows.
+

@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -12,15 +11,11 @@ import (
 )
 
 type TeaAdapter struct {
-	Config *cli.Config
-	Runner Runner
+	baseAdapter
 }
 
 func NewTeaAdapter(cfg *cli.Config, runner Runner) *TeaAdapter {
-	if runner == nil {
-		runner = ExecRunner{}
-	}
-	return &TeaAdapter{Config: cfg, Runner: runner}
+	return &TeaAdapter{baseAdapter: newBaseAdapter(cfg, runner)}
 }
 
 func (a *TeaAdapter) RepoSelector() string {
@@ -29,49 +24,19 @@ func (a *TeaAdapter) RepoSelector() string {
 
 func (a *TeaAdapter) ArtifactSubcommand() (string, error) {
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return "pulls", nil
-	case "issue":
+	case cli.ArtifactIssue:
 		return "issues", nil
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
-}
-
-func (a *TeaAdapter) MarkerText() string {
-	if a.Config.Marker != "" {
-		return a.Config.Marker
-	}
-	return fmt.Sprintf("<!-- rincon: forge=%s host=%s cli=%s artifact=%s -->",
-		a.Config.Forge, a.Config.Host, a.Config.CLI, a.Config.Artifact)
-}
-
-func (a *TeaAdapter) BodyWithMarker() string {
-	marker := a.MarkerText()
-	if a.Config.Body != "" {
-		return a.Config.Body + "\n\n" + marker
-	}
-	return marker
-}
-
-func (a *TeaAdapter) requireRepo() error {
-	if a.Config.Repo == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "repo"}
-	}
-	return nil
-}
-
-func (a *TeaAdapter) requireID() error {
-	if a.Config.ID == "" {
-		return &cli.FatalError{Code: cli.FatalMissing, Message: "id"}
-	}
-	return nil
 }
 
 func (a *TeaAdapter) repoParts() (string, string, error) {
 	owner, repo, ok := strings.Cut(a.Config.Repo, "/")
 	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
-		return "", "", &cli.FatalError{Code: cli.FatalBadArg, Message: "repo must be OWNER/REPO"}
+		return "", "", cli.FatalBadArg.With("repo must be OWNER/REPO")
 	}
 	return owner, repo, nil
 }
@@ -84,16 +49,7 @@ func (a *TeaAdapter) repoPath(suffix string) (string, error) {
 	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + suffix, nil
 }
 
-func (a *TeaAdapter) tea(args ...string) (string, error) {
-	res, err := a.Runner.Run(context.Background(), "tea", args...)
-	if err != nil {
-		return res.Stdout + res.Stderr, err
-	}
-	if res.ExitCode != 0 {
-		return res.Stdout + res.Stderr, fmt.Errorf("tea exited %d", res.ExitCode)
-	}
-	return strings.TrimRight(res.Stdout, "\n"), nil
-}
+func (a *TeaAdapter) tea(args ...string) (string, error) { return a.runCLI("tea", args...) }
 
 func (a *TeaAdapter) api(method, endpoint string, query url.Values, body any, out any) (string, error) {
 	if len(query) > 0 {
@@ -132,27 +88,27 @@ func (a *TeaAdapter) pullAPIPath() (string, error) {
 
 func (a *TeaAdapter) artifactAPIPath() (string, error) {
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return a.pullAPIPath()
-	case "issue":
+	case cli.ArtifactIssue:
 		return a.issueAPIPath()
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
 }
 
 func (a *TeaAdapter) artifactListPath() (string, error) {
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		return a.repoPath("/pulls")
-	case "issue":
+	case cli.ArtifactIssue:
 		return a.repoPath("/issues")
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
 }
 
-func (a *TeaAdapter) Read() (map[string]any, error) {
+func (a *TeaAdapter) Read() (*Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -165,10 +121,10 @@ func (a *TeaAdapter) Read() (map[string]any, error) {
 	}
 	var result map[string]any
 	_, err = a.api("GET", path, nil, nil, &result)
-	return normalizeTeaItem(result), err
+	return artifactFromMap(a.Config.Artifact, a.Config.Repo, normalizeTeaItem(result)), err
 }
 
-func (a *TeaAdapter) List() ([]map[string]any, error) {
+func (a *TeaAdapter) List() ([]Artifact, error) {
 	if err := a.requireRepo(); err != nil {
 		return nil, err
 	}
@@ -177,9 +133,9 @@ func (a *TeaAdapter) List() ([]map[string]any, error) {
 		return nil, err
 	}
 	q := url.Values{}
-	q.Set("state", a.Config.State)
+	q.Set("state", a.Config.State.String())
 	q.Set("limit", strconv.Itoa(a.Config.Limit))
-	if a.Config.Artifact == "issue" {
+	if a.Config.Artifact == cli.ArtifactIssue {
 		q.Set("type", "issues")
 		if a.Config.Label != "" {
 			q.Set("labels", a.Config.Label)
@@ -190,40 +146,48 @@ func (a *TeaAdapter) List() ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	items := make([]Artifact, 0, len(result))
 	for i := range result {
-		result[i] = normalizeTeaItem(result[i])
+		items = append(items, *artifactFromMap(a.Config.Artifact, a.Config.Repo, normalizeTeaItem(result[i])))
 	}
-	return result, nil
+	return items, nil
 }
 
-func (a *TeaAdapter) Select() (map[string]any, error) {
-	artifact := a.Config.Artifact
-	a.Config.Artifact = "issue"
-	defer func() { a.Config.Artifact = artifact }()
-
-	items, err := a.List()
+func (a *TeaAdapter) Select() (*Artifact, error) {
+	if err := a.requireRepo(); err != nil {
+		return nil, err
+	}
+	path, err := a.repoPath("/issues")
 	if err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
+	q := url.Values{}
+	q.Set("state", a.Config.State.String())
+	q.Set("limit", strconv.Itoa(a.Config.Limit))
+	q.Set("type", "issues")
+	if a.Config.Label != "" {
+		q.Set("labels", a.Config.Label)
+	}
+	var result []map[string]any
+	if _, err := a.api("GET", path, q, nil, &result); err != nil {
+		return nil, err
+	}
+	if len(result) == 0 {
 		return nil, nil
 	}
+	for i := range result {
+		result[i] = normalizeTeaItem(result[i])
+	}
+	items := artifactSliceFromMaps(a.Config.Artifact, a.Config.Repo, result)
 	oldest := items[0]
 	for _, item := range items[1:] {
-		if c, ok := item["created_at"].(string); ok {
-			if o, ok := oldest["created_at"].(string); ok && c < o {
+		if c := item.CreatedAt; c != "" {
+			if o := oldest.CreatedAt; o != "" && c < o {
 				oldest = item
 			}
 		}
 	}
-	return map[string]any{
-		"id":     firstPresent(oldest, "number", "index"),
-		"title":  oldest["title"],
-		"body":   oldest["body"],
-		"url":    firstPresent(oldest, "html_url", "url"),
-		"repo":   a.Config.Repo,
-		"labels": labelsFromItem(oldest),
-	}, nil
+	return &oldest, nil
 }
 
 func (a *TeaAdapter) Create() (string, error) {
@@ -231,26 +195,26 @@ func (a *TeaAdapter) Create() (string, error) {
 		return "", err
 	}
 	if a.Config.Title == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "title"}
+		return "", cli.FatalMissing.With("title")
 	}
 	if a.Config.Body == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "body"}
+		return "", cli.FatalMissing.With("body")
 	}
 	body := map[string]any{"title": a.Config.Title, "body": a.BodyWithMarker()}
 	var path string
 	var err error
 	switch a.Config.Artifact {
-	case "pull_request":
+	case cli.ArtifactPullRequest:
 		if a.Config.HeadBranch == "" {
-			return "", &cli.FatalError{Code: cli.FatalMissing, Message: "head_branch"}
+			return "", cli.FatalMissing.With("head_branch")
 		}
 		body["base"] = a.Config.BaseBranch
 		body["head"] = a.Config.HeadBranch
 		path, err = a.repoPath("/pulls")
-	case "issue":
+	case cli.ArtifactIssue:
 		path, err = a.repoPath("/issues")
 	default:
-		return "", &cli.FatalError{Code: cli.FatalUnsupported, Message: "artifact=" + a.Config.Artifact}
+		return "", cli.FatalUnsupported.With("artifact=" + a.Config.Artifact.String())
 	}
 	if err != nil {
 		return "", err
@@ -275,7 +239,7 @@ func (a *TeaAdapter) Comment() (string, error) {
 		return "", err
 	}
 	if a.Config.CommentBody == "" {
-		return "", &cli.FatalError{Code: cli.FatalMissing, Message: "comment_body"}
+		return "", cli.FatalMissing.With("comment_body")
 	}
 	path, err := a.repoPath("/issues/" + url.PathEscape(a.Config.ID) + "/comments")
 	if err != nil {
@@ -365,11 +329,28 @@ func (a *TeaAdapter) setState(state string) error {
 	return err
 }
 
+func (a *TeaAdapter) CreateLabel() error {
+	if err := a.requireRepo(); err != nil {
+		return err
+	}
+	label := a.Config.Label
+	if label == "" {
+		label = "rincon"
+	}
+	path, err := a.repoPath("/labels")
+	if err != nil {
+		return err
+	}
+	_, err = a.api("POST", path, nil, map[string]any{"name": label, "color": "#0075ca"}, nil)
+	return err
+}
+
 func (a *TeaAdapter) Capabilities() Capabilities {
 	return Capabilities{
 		Issues:       true,
 		PullRequests: true,
 		Labels:       true,
+		CreateLabel:  true,
 		Comments:     true,
 		AuthCheck:    true,
 		RepoList:     true,
@@ -379,12 +360,12 @@ func (a *TeaAdapter) Capabilities() Capabilities {
 func (a *TeaAdapter) DryRunCreate() map[string]any {
 	cfg := a.Config
 	body := a.BodyWithMarker()
-	if cfg.Artifact == "pull_request" {
+	if cfg.Artifact == cli.ArtifactPullRequest {
 		return map[string]any{
-			"forge":       cfg.Forge,
+			"forge":       cfg.Forge.String(),
 			"host":        cfg.Host,
-			"cli":         cfg.CLI,
-			"artifact":    "pull_request",
+			"cli":         cfg.CLI.String(),
+			"artifact":    cfg.Artifact.String(),
 			"action":      "create",
 			"dry_run":     true,
 			"repo":        cfg.Repo,
@@ -396,10 +377,10 @@ func (a *TeaAdapter) DryRunCreate() map[string]any {
 		}
 	}
 	return map[string]any{
-		"forge":    cfg.Forge,
+		"forge":    cfg.Forge.String(),
 		"host":     cfg.Host,
-		"cli":      cfg.CLI,
-		"artifact": "issue",
+		"cli":      cfg.CLI.String(),
+		"artifact": cfg.Artifact.String(),
 		"action":   "create",
 		"dry_run":  true,
 		"repo":     cfg.Repo,
@@ -409,20 +390,6 @@ func (a *TeaAdapter) DryRunCreate() map[string]any {
 	}
 }
 
-func (a *TeaAdapter) DryRunComment() map[string]any {
-	cfg := a.Config
-	return map[string]any{
-		"forge":    cfg.Forge,
-		"host":     cfg.Host,
-		"cli":      cfg.CLI,
-		"artifact": cfg.Artifact,
-		"action":   "comment",
-		"dry_run":  true,
-		"repo":     cfg.Repo,
-		"id":       cfg.ID,
-		"body":     cfg.CommentBody,
-	}
-}
 
 func (a *TeaAdapter) labelIDs() (labelChangeIDs, error) {
 	path, err := a.repoPath("/labels")
@@ -458,17 +425,21 @@ func normalizeTeaItem(item map[string]any) map[string]any {
 	if item == nil {
 		return nil
 	}
-	if _, ok := item["number"]; !ok {
-		if v, ok := item["index"]; ok {
-			item["number"] = v
+	result := make(map[string]any, len(item))
+	for k, v := range item {
+		result[k] = v
+	}
+	if _, ok := result["number"]; !ok {
+		if v, ok := result["index"]; ok {
+			result["number"] = v
 		}
 	}
-	if _, ok := item["html_url"]; !ok {
-		if v, ok := item["url"]; ok {
-			item["html_url"] = v
+	if _, ok := result["html_url"]; !ok {
+		if v, ok := result["url"]; ok {
+			result["html_url"] = v
 		}
 	}
-	return item
+	return result
 }
 
 func firstPresent(m map[string]any, keys ...string) any {
@@ -476,13 +447,6 @@ func firstPresent(m map[string]any, keys ...string) any {
 		if v, ok := m[key]; ok {
 			return v
 		}
-	}
-	return nil
-}
-
-func labelsFromItem(item map[string]any) []string {
-	if labels, ok := item["labels"].([]any); ok {
-		return labelNames(labels)
 	}
 	return nil
 }
