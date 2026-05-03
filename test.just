@@ -20,3 +20,8 @@ integration:
 
 # Run everything, fastest to slowest.
 ci: default integration
+
+# Run provider probe tests (hits real APIs, costs tokens, requires env keys).
+# Skips providers whose keys are absent. Run with: just test::provider
+provider:
+  go test -tags=provider -count=1 -timeout 120s ./internal/provider/

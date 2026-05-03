@@ -209,11 +209,23 @@ endpoints are reachable.
 
 ## Phase 2 — Set up a harness
 
-Rincon's preferred Tier A harness is `llm` — Simon Willison's CLI tool.
-It supports multiple providers via plugins and requires no agent loop or
-tool use.
+Rincon's primary task harness is **`pi`** — it provides autonomous capability,
+tool use, fine-grained provider/model control, and the best free-tier
+performance. **Do not use `llm` + `openrouter` for production tasks.**
 
-### Install llm
+For quick ad-hoc testing of models and providers, `llm` is a useful accessory.
+It's lightweight but has limited API control and the `llm-openrouter` combo
+is overloaded and unreliable for free tiers.
+
+### Primary: Install pi
+
+Pi is already available in many environments. For setup details, see
+`docs/PI.md`.
+
+### Accessory: Install llm (optional)
+
+For quick model testing and provider exploration, Simon Willison's `llm` CLI
+is handy. It supports multiple providers via plugins.
 
 ```sh
 pip install llm
@@ -221,14 +233,12 @@ pip install llm
 uv tool install llm
 ```
 
-### Install a provider plugin
-
-Pick a provider with a free tier. Groq is recommended: fast, reliable
-free tier, clean API.
+Install provider plugins for exploration:
 
 ```sh
-llm install llm-groq          # Groq
-llm install llm-openrouter    # OpenRouter (access to many models)
+llm install llm-groq          # Groq (recommended for free tier)
+llm install llm-gemini        # Google Gemini (strong free tier)
+llm install llm-openrouter    # OpenRouter (many models, free tier overloaded)
 ```
 
 Set the key:
@@ -451,25 +461,25 @@ rincon do name=spelling_grammar file=README.md harness=llm model=groq/llama-3.3-
 ```
 
 Live model runs can incur real provider cost, but not all paid routes are
-expensive. For smoke tests, prefer a free or explicitly cheap route, for
-example:
+expensive. For testing, prefer a free or explicitly cheap route with proven
+reliability:
 
 ```sh
-# Cheap/free smoke route for a pipe-shaped Tier A capability
-rincon do name=summarize_file file=docs/README.md harness=aider-ask model=gemini/gemini-2.5-flash
+# Primary: pi with Gemini free tier (highly reliable)
+rincon do name=summarize_file file=docs/README.md harness=pi model=gemini-2.5-flash
 
-# Groq and Mistral have been more consistent than OpenRouter/free in
-# recent aider-ask smoke tests.
-rincon do name=summarize_file file=docs/README.md harness=aider-ask model=groq/llama-3.3-70b-versatile
-rincon do name=summarize_file file=docs/README.md harness=aider-ask model=mistral/mistral-large-latest
+# Alternative: pi with Groq free tier (fast, consistent)
+rincon do name=summarize_file file=docs/README.md harness=pi model=groq/llama-3.3-70b-versatile
 
-# OpenRouter's free router is useful for invocation smoke tests, but
-# output quality varies by the routed model.
-rincon do name=summarize_file file=docs/README.md harness=aider-ask model=openrouter/openrouter/free
+# When you need explicit models: specify via pi, not llm
+rincon do name=summarize_file file=docs/README.md harness=pi \
+  model=openrouter/qwen/qwen3-coder:free
 
-# Cheap direct API route; suitable for repeated small smoke tests when
-# the cost is intentional.
-rincon do name=summarize_file file=docs/README.md harness=dirac model=deepseek/deepseek-v4-flash
+# Do NOT use llm with openrouter/free: llm-openrouter doesn't support
+# the free router properly and is overloaded on free tiers.
+
+# Cheap direct API: suitable for repeated small tests when cost is intentional
+rincon do name=summarize_file file=docs/README.md harness=pi model=deepseek-v4-flash
 ```
 
 Subscription-backed CLIs complicate the key story:

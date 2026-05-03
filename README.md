@@ -53,9 +53,9 @@ Currently configured providers:
 - Free-tier friendly: `groq`, `gemini`, `mistral`, `openrouter` (gateway, tagged free models)
 - Paid: `anthropic`, `openai`, `deepseek`, `xai`, `zai`
 
-Currently supported harnesses: `aider`, `dirac`, `llm`, `gemini`, plus the
-first-party `do` runner. Each provider declares which harnesses it supports
-and which `llm` plugin and key env var to use.
+Currently supported harnesses: `claude`, `codex`, `gemini`, `pi` (plus
+`pi-nav` variant), and the first-party `do` runner. Each provider declares
+which harnesses it supports and which key env var to use.
 
 See `docs/LLM_SETUP.md` and the per-provider/harness docs (`AIDER.md`,
 `DIRAC.md`, `GROQ.md`, `MISTRAL.md`, `OPENROUTER.md`, `GEMINI.md`, etc.) for
@@ -169,8 +169,15 @@ just install
 That copies the project to `~/.local/lib/rincon` and writes a `rincon` wrapper
 in `~/.local/bin` that sets `RINCON_ROOT` before executing `bin/rincon`.
 
-See `docs/README.md` for the full doc index. Key entry points:
-`docs/ARCHITECTURE.md` (Go dispatch flow), `docs/CAPABILITIES.md` (`rincon do`
-and prompt templates), `docs/AGENT_HARNESS.md` (harness contract and outcome
-shape), `docs/LLM_SETUP.md` (provider/plugin setup), `docs/GITHUB.md`
-(forge auth), and `docs/GO_LOG.md` (shell-to-Go absorption history).
+See `docs/README.md` for how the documentation system is organized. Key entry
+points: `docs/ARCHITECTURE.md` (Go dispatch flow), `docs/CAPABILITIES.md`
+(`rincon do` and prompt templates), `docs/AGENT_HARNESS.md` (harness contract
+and outcome shape), `docs/LLM_SETUP.md` (provider/plugin setup),
+`docs/SERVICES.md` (provider/gateway catalog), `docs/TERMINOLOGY.md` (shared
+vocabulary), `docs/GITHUB.md` (forge auth), and `docs/GO_LOG.md` (shell-to-Go
+absorption history).
+
+Planning entry points: `docs/STAIRCASE_MODEL.md` (planning method),
+`docs/planning/STAIRCASE.md` (active roadmap), `docs/planning/GATEWAY_PIVOT.md`
+(provider/gateway/service pivot), and `docs/planning/VISION.md` (north-star
+product shape).

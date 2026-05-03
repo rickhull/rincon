@@ -1,203 +1,103 @@
 # Rincon MVP
 
-Status: active planning anchor.
+Status: active planning anchor, aligned with `STAIRCASE.md`.
 
-The previous MVP phases shipped useful foundations: capability catalog,
-`rincon do`, harness routing, issue output, comment output, `triage_issue`,
-`scan_repo`, and `rincon status`. They did not yet produce the product MVP:
-an unattended repo loop that selects work, runs an agent, syncs with the
-forge, and sleeps.
+## Product MVP
 
-This document defines the new MVP target.
+> A user can configure one repository, run or schedule Rincon, have it pick one
+> piece of work, execute it through an available harness, and sync the result
+> back to the configured forge without manual cleanup.
 
-## MVP Statement
+That MVP does not require every capability, every forge, every harness, or
+perfect autonomy. It requires one credible unattended loop over a real repo
+with honest status and recoverable failures.
 
-A user can configure one repository, run or schedule Rincon, have it pick
-one piece of work, execute it through an available harness, and sync the
-result back to the configured forge without manual cleanup.
+## What Exists
 
-The first MVP may be narrow:
+- `.rincon.toml` loading and repo discovery
+- `rincon init` bootstraps config, outcomes dir, RINCON.md
+- built-in harness catalog, token substitution, generic runner
+- capability catalog (24 entries across Tier A/B/C) with prompt templates
+- Tier A `rincon do` works with `llm` harness
+- `triage_issue` and `scan_repo` Tier B shapes exist but mostly untested
+- `rincon status` gives readiness summary
+- harness route resolution via `internal/route` (single authority)
+- provider/model catalog generated from pi (~913 models, 26 services)
+- provider/gateway/service split with posture overlay in the catalog
+- forge adapters for gh, glab, fj, tea
+- token prediction: cost estimation, calibration store, real-usage reporting
 
-- one repo
-- one queue source
-- one or two output channels
-- one proven harness route per selected capability
-- conservative scheduling
+## The Gap
 
-It must still be a real autonomous loop.
+The gap is not forge sync mechanics or catalog breadth. The gap is route
+viability: we do not yet know which harness x provider x model combinations
+actually produce useful results for which capabilities.
 
-## Current Baseline
+The staircase addresses this directly:
 
-Implemented foundations live in working docs, especially
-`docs/CAPABILITIES.md`, `docs/CLI.md`, `docs/HARNESS_TUNING.md`, and
-`docs/AGENT_HARNESS.md`.
+- **S2 (current):** annotate resolved routes with service kind and posture so
+  outcomes carry the truth about what was used.
+- **S3 (next):** run routes against first-class providers and record what
+  happens. One known-good route per first-class provider is enough to proceed.
+- **S4:** build route policy on top of validated routes, not catalog hope.
 
-Planning can assume:
+## What We Need To Learn
 
-- `.rincon.toml` exists for `[forge]` and `[harness]` loading
-- repo discovery applies `.rincon.toml` defaults from inside a target repo
-- `rincon init` can bootstrap `.rincon.toml`, `.rincon/outcomes/`, and
-  `RINCON.md`
-- built-in harness catalog and token substitution exist
-- capability catalog and prompt templates exist
-- Tier A `rincon do` works
-- `scan_repo` and `triage_issue` have proven important Tier B-ish shapes
-- `issue` output exists with deterministic marker/dedup behavior
-- `comment` output exists but still lacks update-in-place dedup
-- `rincon status` gives a readiness summary
-- `rincon tick dry_run=1` selects the oldest labeled forge issue
-- `rincon tick` can run the selected `triage_issue`, post a comment, write
-  an outcome file, and record last-tick state
-- forge adapters exist for the main forge families
+### Route Viability
 
-The MVP should build on those pieces rather than restart the design.
+Run the same capability through multiple harness x provider x model
+combinations and compare:
 
-## MVP Requirements
+- Did the harness execute successfully? (exit 0, no timeout)
+- Did the output make sense? (not empty, not gibberish)
+- How fast was it? (duration, tokens/sec)
+- How much did it cost? (token count, $/MTok from catalog)
+- Did rate limiting or auth errors occur?
 
-### 1. Repo Control Plane
+The calibration store and outcome JSON schema already capture most of this
+data. The gap is running the experiments.
 
-Rincon needs first-class project discovery and config loading.
+### Priority Order (by posture)
 
-Minimum:
+1. **First-class providers** — anthropic, google, openai, openai-codex,
+   google-gemini-cli
+2. **Broad-access gateways** — openrouter, groq, vercel-ai-gateway
+3. **Community providers** — deepseek, mistral, xai, zai, cerebras, etc.
+4. **Catalog-only** — visible, not prioritized until a user need appears
 
-- discover repo root by walking up for `.rincon.toml`
-- fall back to git root when config is missing
-- load repo defaults from `.rincon.toml`
-- apply explicit CLI args as overrides
-- define generated state/output locations under `.rincon/`
-- provide `rincon init` or equivalent bootstrap
+### Concrete First Experiments
 
-The initial schema should stay small. Use existing `[forge]` and
-`[harness]` where possible, then add only the fields needed for the loop:
-queue, instructions path, guardrails, schedule/state paths.
+- `llm` + `google` + `gemini-2.5-flash` (free, overlay-configured)
+- `llm` + `deepseek` + `deepseek-v4-flash` (cheap, overlay-configured)
+- `llm` + `mistral` + `mistral-large-latest` (free-tier, overlay-configured)
+- `llm` + `xai` + `grok-4-latest` (overlay-configured)
+- `dirac` + `anthropic` + `claude-sonnet-4-6`
+- `dirac` + `openai` + `gpt-4o-mini`
 
-### 2. Queue Selection
+Each against a simple Tier A capability (`review_file` or `spelling_grammar`).
 
-Rincon needs a way to choose one work item.
+## Basic Unattended Safety
 
-Acceptable MVP queue sources:
+Regardless of the MVP shape, unattended runs need:
 
-- forge issue/PR query, such as oldest open item with label `rincon`
-- local `RINCON.md` unchecked task item
-- scheduled capability from `.rincon.toml`
+- Per-repo run lock (exists)
+- Outcome recording (exists)
+- Rate-limit detection and retry classification (exists, untested)
+- Clean failure when no route is runnable (exists)
 
-The implementation can start with one source, but the design should not
-make the other sources impossible. The queue result should normalize to:
+The forge sync mechanics (comment dedup, issue markers) are not a priority
+until the loop produces results worth syncing.
 
-- stable work item id
-- title/body/context
-- desired capability or route hint
-- target artifact for updates, when applicable
+## Relationship To Staircase
 
-### 3. Harness Route Selection
+The MVP is the finish line at the top of the staircase. Each stair brings us
+closer but does not need to ship a complete product. The staircase is the
+path; this doc is the destination.
 
-Rincon should select a route that can run on the user's actual machine.
-
-Minimum:
-
-- prefer configured harness/model when present
-- fall back to catalog priority when no explicit route is configured
-- support users with subscription harnesses and no provider API keys
-- support users with API-key routes and no subscription harness
-- record requested and resolved route information as honestly as possible
-
-The MVP does not need perfect automatic model choice. It does need clear
-failure messages when no route is runnable.
-
-### 4. Worktree And Guardrails
-
-Unattended runs require cleanup and boundaries.
-
-Minimum:
-
-- per-repo run lock
-- clean-worktree preflight when configured
-- isolated or recoverable worktree for write-capable runs
-- path guardrails before publishing changes
-- no forge token exposure to the agent process unless explicitly required
-
-Read-only report/comment capabilities can land before full PR worktree
-machinery, but the MVP loop must not leave confusing local mess.
-
-### 5. Forge Sync
-
-The user-visible result should land on the forge.
-
-Minimum:
-
-- create or update an issue for findings/report output
-- comment on an existing artifact for triage/update output
-- preserve Rincon marker/dedup information
-- record no-findings as a deliberate outcome
-- record failure without spamming the forge
-
-PR output is valuable and likely needed soon after, but the first MVP can
-ship without PRs if issue/comment sync proves the loop.
-
-### 6. State And Sleep
-
-Rincon needs durable state so unattended runs behave predictably.
-
-Minimum:
-
-- state file under `.rincon/`
-- atomic writes
-- last-run/next-run or retry metadata
-- rate-limit classification as retry state
-- timeout/failure classification as outcome state
-- command suitable for timer invocation, probably `rincon tick`
-
-Systemd integration can be a wrapper around this command. The product MVP
-is the loop, not the packaging.
-
-## First MVP Slice
-
-The recommended first slice is deliberately narrow, and is now partially
-implemented:
-
-1. repo discovery and `.rincon.toml` defaults
-2. `rincon init` or documented manual bootstrap
-3. queue source: forge issues with label `rincon`
-4. selected capability: `triage_issue` or `scan_repo`
-5. output: update/comment on the selected issue
-6. state: per-repo lock plus last outcome
-7. invocation: `rincon tick`
-
-This slice exercises the actual product loop without requiring PR branch
-lifecycle first.
-
-The remaining MVP gap is repeatability. A single successful tick is useful,
-but the loop is not product-complete until repeated ticks update in place,
-classify outcomes, and leave state that the next tick can use.
-
-## Acceptance Criteria
-
-A user can:
-
-```sh
-cd target-repo
-rincon init
-$EDITOR .rincon.toml RINCON.md
-rincon status
-rincon tick
+```text
+S2 (annotate routes)  → know what was used
+S3 (validate routes)  → know what works
+S4 (route policy)     → know what to choose
+S5 (outcome state)    → know what happened and what to retry
+MVP                   → one working unattended loop
 ```
-
-And observe:
-
-- Rincon discovers repo config without repeated `repo=...` args
-- Rincon selects one configured work item
-- Rincon runs through an available harness route
-- Rincon updates or creates one forge artifact
-- Rincon records local state/outcome
-- A second run does not duplicate the same artifact unnecessarily
-- Failures and rate limits leave actionable state, not manual cleanup
-
-## Deferred Until After MVP
-
-- broad capability expansion
-- full capability overlay/inheritance
-- sophisticated model-cost optimization
-- multi-repo scheduler
-- rich `RINCON.md` parser if forge queue is enough for the first slice
-- PR output if issue/comment sync is sufficient for the loop proof
-- hosted service behavior

@@ -7,57 +7,52 @@ import (
 	"github.com/rickhull/rincon/internal/config"
 )
 
-func TestResolveRouteCrossProvider(t *testing.T) {
-	hc := &config.HarnessConfig{Provider: "openrouter"}
-	cfg := &cli.Config{Model: "deepseek/deepseek-v4-flash"}
+func TestResolveRouteCLIOverride(t *testing.T) {
+	hc := &config.HarnessConfig{Provider: "anthropic"}
+	cfg := &cli.Config{Provider: "deepseek", Model: "deepseek-v4-flash"}
 
-	route := ResolveRoute(hc, cfg)
-	if route.RequestedProvider != "deepseek" {
-		t.Errorf("RequestedProvider=%q, want deepseek", route.RequestedProvider)
+	rt := ResolveRoute(hc, cfg)
+	if rt.Provider != "deepseek" {
+		t.Errorf("Provider=%q, want deepseek", rt.Provider)
 	}
-	if route.RequestedModel != "deepseek/deepseek-v4-flash" {
-		t.Errorf("RequestedModel=%q, want deepseek/deepseek-v4-flash", route.RequestedModel)
+	if rt.Model != "deepseek-v4-flash" {
+		t.Errorf("Model=%q, want deepseek-v4-flash", rt.Model)
 	}
 }
 
-func TestResolveRouteNormalizesHarnessProviderAlias(t *testing.T) {
-	hc := &config.HarnessConfig{Command: "gemini", Provider: "gemini"}
+func TestResolveRouteAlias(t *testing.T) {
+	hc := &config.HarnessConfig{Command: "gemini", Provider: "google"}
 	cfg := &cli.Config{}
 
-	route := ResolveRoute(hc, cfg)
-	if route.RequestedProvider != "google" {
-		t.Errorf("RequestedProvider=%q, want google", route.RequestedProvider)
+	rt := ResolveRoute(hc, cfg)
+	if rt.Provider != "google" {
+		t.Errorf("Provider=%q, want google (alias resolved)", rt.Provider)
 	}
-	if route.RequestedModel != "gemini-2.5-flash" {
-		t.Errorf("RequestedModel=%q, want gemini-2.5-flash", route.RequestedModel)
-	}
-	if route.ProviderSlug() != "google" {
-		t.Errorf("ProviderSlug=%q, want google", route.ProviderSlug())
-	}
-}
-
-func TestResolveRouteQualifiedModel(t *testing.T) {
-	hc := &config.HarnessConfig{Provider: "openrouter"}
-	cfg := &cli.Config{Model: "deepseek/deepseek-v4-flash"}
-
-	route := ResolveRoute(hc, cfg)
-	model := route.QualifiedModel()
-	if model != "deepseek/deepseek-v4-flash" {
-		t.Errorf("QualifiedModel=%q, want deepseek/deepseek-v4-flash", model)
+	if rt.Model != "gemini-2.5-flash" {
+		t.Errorf("Model=%q, want gemini-2.5-flash (provider default)", rt.Model)
 	}
 }
 
 func TestResolveRouteDefaultModel(t *testing.T) {
-	hc := &config.HarnessConfig{Provider: "openrouter"}
+	hc := &config.HarnessConfig{Provider: "anthropic"}
 	cfg := &cli.Config{}
 
-	route := ResolveRoute(hc, cfg)
-	model := route.QualifiedModel()
-	if model == "" {
-		model = route.RequestedModel
+	rt := ResolveRoute(hc, cfg)
+	if rt.Provider != "anthropic" {
+		t.Errorf("Provider=%q, want anthropic", rt.Provider)
 	}
-	if model != "openrouter/free" {
-		t.Errorf("default model = %q, want openrouter/free", model)
+	if rt.Model != "claude-sonnet-4-6" {
+		t.Errorf("Model=%q, want claude-sonnet-4-6 (provider default)", rt.Model)
+	}
+}
+
+func TestResolveRouteHarnessConfig(t *testing.T) {
+	hc := &config.HarnessConfig{Provider: "openai", Model: "gpt-4o"}
+	cfg := &cli.Config{Model: "gpt-4o-mini"}
+
+	rt := ResolveRoute(hc, cfg)
+	if rt.Model != "gpt-4o" {
+		t.Errorf("Model=%q, want gpt-4o (harness config takes precedence)", rt.Model)
 	}
 }
 

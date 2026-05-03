@@ -10,7 +10,8 @@ capability needs, while dirac and Cline (its upstream) cannot. See
 
 What earned pi the role:
 
-- `--no-tools` for Tier A pipe-shaped capabilities (no tool layer at all).
+- `--no-tools` for Tier A read-only capabilities when you do not want a
+  tool layer at all.
 - `--tools <allowlist>` for Tier B navigation (e.g. `read,grep,find,ls`).
 - `--system-prompt <text>` and `--append-system-prompt` for full prompt
   control when capability prompts move to that mode.
@@ -87,7 +88,7 @@ Three pi-based harness entries are registered in
 | Harness | Flags | Shape |
 |---|---|---|
 | `pi` | `--no-session --print --tools {pi_tools} --model {model} {prompt_file}` | Original; `pi_tools` resolves from capability tool list |
-| `pi-ask` | `--no-session --print --no-skills --no-extensions --no-tools --model {model} {prompt_file}` | Tier A pipe; no tool layer |
+| `pi-ask` | `--no-session --print --no-skills --no-extensions --no-tools --model {model} {prompt_file}` | Tier A read-only; no tool layer |
 | `pi-nav` | `--no-session --print --no-skills --no-extensions --tools {pi_tools} --model {model} {prompt_file}` | Tier B navigation; minimal tool set |
 
 `pi-ask` parallels `aider-ask`: input is supplied by Rincon, output is

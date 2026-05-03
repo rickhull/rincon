@@ -1,4 +1,6 @@
-A test is failing. Below you are given the test source file and the failure log, separated by file markers. Diagnose the failure and explain it to the engineer who has to fix it.
+A test is failing. Below you are given the test source file path and the
+failure log path. Open both files with your tools and diagnose the
+failure for the engineer who has to fix it.
 
 Produce a markdown report with these sections:
 
@@ -15,5 +17,4 @@ Rules:
 - Do not invent stack frames or behavior that is not in the inputs.
 - Distinguish "the code is wrong" from "the test is wrong" from "the environment is wrong" — they need different fixes.
 
-The inputs follow.
-
+The file paths follow.

@@ -144,18 +144,17 @@ Current status: parked. Do not add Vercel to the default route set until
 a tiny inference request succeeds and `/v1/credits` reports usable free
 credit or nonzero usage.
 
-Vercel is a gateway provider, like OpenRouter, but there is no free model
+Vercel is a gateway, like OpenRouter, but there is no free model
 suffix convention and no free-router equivalent to `openrouter/free`.
 Free-tier behavior is account-credit based, not model-ID based.
 
 Catalog entry shape:
 
 ```text
-vercel.kind=gateway
-vercel.api_base=https://ai-gateway.vercel.sh/v1
-vercel.models_path=/models
-vercel.key_env=AI_GATEWAY_API_KEY
-vercel.prefix=vercel/
+vercel-ai-gateway.api_base=https://ai-gateway.vercel.sh/v1
+vercel-ai-gateway.models_path=/models
+vercel-ai-gateway.key_env=AI_GATEWAY_API_KEY
+vercel-ai-gateway.prefix=vercel-ai-gateway/
 ```
 
 Open modeling question: Vercel model IDs are already owner-qualified

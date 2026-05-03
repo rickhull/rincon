@@ -1,6 +1,6 @@
-Review the source file below for bugs, correctness issues, and clarity
-problems. Your output may be filed as an issue, so it must be actionable by
-someone who has the original file open in an editor.
+Review the source file at the path below for bugs, correctness issues,
+and clarity problems. Open it with your file tools; do not ask for the
+file contents.
 
 Output format:
 
@@ -22,4 +22,4 @@ Rules:
 - Be internally consistent: do not emit `create_issue` with `Finding count: 0`, and do not emit `no_issue` with any table rows.
 - Use `finding` for discovered problems. Reserve `issue` only for the recommendation about whether Rincon should file a forge issue.
 
-The file follows.
+The file path follows.

@@ -9,8 +9,8 @@
 package calibration
 
 import (
-  "math"
-  "sort"
+	"math"
+	"sort"
 )
 
 // Bands are the routing-band anchors from CONTEXT_BUDGET.md, in tokens.
@@ -24,21 +24,21 @@ var BandLabels = []string{"10k", "25k", "50k", "100k", "200k"}
 // HardBand returns the index of the smallest band that contains tokens.
 // A value above the largest band returns len(Bands) — the "200k+" class.
 func HardBand(tokens int) int {
-  for i, b := range Bands {
-    if tokens <= b {
-      return i
-    }
-  }
-  return len(Bands)
+	for i, b := range Bands {
+		if tokens <= b {
+			return i
+		}
+	}
+	return len(Bands)
 }
 
 // HardBandLabel returns the display label for HardBand(tokens).
 func HardBandLabel(tokens int) string {
-  i := HardBand(tokens)
-  if i >= len(BandLabels) {
-    return "200k+"
-  }
-  return BandLabels[i]
+	i := HardBand(tokens)
+	if i >= len(BandLabels) {
+		return "200k+"
+	}
+	return BandLabels[i]
 }
 
 // FuzzyWeights returns weights of length len(Bands) that sum to 1, with
@@ -48,89 +48,89 @@ func HardBandLabel(tokens int) string {
 // entirely to the last band (the "200k+" tail is collapsed onto 200k for
 // rendering).
 func FuzzyWeights(tokens int) []float64 {
-  w := make([]float64, len(Bands))
-  if tokens <= 0 {
-    w[0] = 1
-    return w
-  }
-  if tokens <= Bands[0] {
-    w[0] = 1
-    return w
-  }
-  last := len(Bands) - 1
-  if tokens >= Bands[last] {
-    w[last] = 1
-    return w
-  }
-  lt := math.Log2(float64(tokens))
-  for i := 0; i < last; i++ {
-    lo, hi := math.Log2(float64(Bands[i])), math.Log2(float64(Bands[i+1]))
-    if lt >= lo && lt <= hi {
-      frac := (lt - lo) / (hi - lo)
-      w[i] = 1 - frac
-      w[i+1] = frac
-      return w
-    }
-  }
-  w[last] = 1
-  return w
+	w := make([]float64, len(Bands))
+	if tokens <= 0 {
+		w[0] = 1
+		return w
+	}
+	if tokens <= Bands[0] {
+		w[0] = 1
+		return w
+	}
+	last := len(Bands) - 1
+	if tokens >= Bands[last] {
+		w[last] = 1
+		return w
+	}
+	lt := math.Log2(float64(tokens))
+	for i := 0; i < last; i++ {
+		lo, hi := math.Log2(float64(Bands[i])), math.Log2(float64(Bands[i+1]))
+		if lt >= lo && lt <= hi {
+			frac := (lt - lo) / (hi - lo)
+			w[i] = 1 - frac
+			w[i+1] = frac
+			return w
+		}
+	}
+	w[last] = 1
+	return w
 }
 
 // Stats summarizes a sample of observed token counts. Linear quantiles
 // are reported as-is; log-space mean and stddev are computed over
 // log2(samples) for routing math.
 type Stats struct {
-  Count     int
-  Min       int
-  Max       int
-  P50       int
-  P90       int
-  P95       int
-  Mean      float64
-  LogMean   float64 // mean of log2(samples)
-  LogStdDev float64 // population stddev of log2(samples)
+	Count     int
+	Min       int
+	Max       int
+	P50       int
+	P90       int
+	P95       int
+	Mean      float64
+	LogMean   float64 // mean of log2(samples)
+	LogStdDev float64 // population stddev of log2(samples)
 }
 
 // NewStats computes summaries over a copy of samples. Non-positive
 // samples are dropped (log2 is undefined). Returns a zero Stats when
 // the filtered sample is empty.
 func NewStats(samples []int) Stats {
-  filtered := make([]int, 0, len(samples))
-  for _, s := range samples {
-    if s > 0 {
-      filtered = append(filtered, s)
-    }
-  }
-  if len(filtered) == 0 {
-    return Stats{}
-  }
-  sort.Ints(filtered)
-  n := len(filtered)
-  var sum, logSum float64
-  logs := make([]float64, n)
-  for i, v := range filtered {
-    sum += float64(v)
-    logs[i] = math.Log2(float64(v))
-    logSum += logs[i]
-  }
-  logMean := logSum / float64(n)
-  var logVar float64
-  for _, l := range logs {
-    d := l - logMean
-    logVar += d * d
-  }
-  logVar /= float64(n)
-  return Stats{
-    Count:     n,
-    Min:       filtered[0],
-    Max:       filtered[n-1],
-    P50:       quantile(filtered, 0.50),
-    P90:       quantile(filtered, 0.90),
-    P95:       quantile(filtered, 0.95),
-    Mean:      sum / float64(n),
-    LogMean:   logMean,
-    LogStdDev: math.Sqrt(logVar),
-  }
+	filtered := make([]int, 0, len(samples))
+	for _, s := range samples {
+		if s > 0 {
+			filtered = append(filtered, s)
+		}
+	}
+	if len(filtered) == 0 {
+		return Stats{}
+	}
+	sort.Ints(filtered)
+	n := len(filtered)
+	var sum, logSum float64
+	logs := make([]float64, n)
+	for i, v := range filtered {
+		sum += float64(v)
+		logs[i] = math.Log2(float64(v))
+		logSum += logs[i]
+	}
+	logMean := logSum / float64(n)
+	var logVar float64
+	for _, l := range logs {
+		d := l - logMean
+		logVar += d * d
+	}
+	logVar /= float64(n)
+	return Stats{
+		Count:     n,
+		Min:       filtered[0],
+		Max:       filtered[n-1],
+		P50:       quantile(filtered, 0.50),
+		P90:       quantile(filtered, 0.90),
+		P95:       quantile(filtered, 0.95),
+		Mean:      sum / float64(n),
+		LogMean:   logMean,
+		LogStdDev: math.Sqrt(logVar),
+	}
 }
 
 // UpperBound returns a conservative routing bound in tokens. With
@@ -138,30 +138,30 @@ func NewStats(samples []int) Stats {
 // support a quantile. Otherwise it returns P95 of log2(samples)
 // exponentiated, which is well-behaved for heavy-tailed mixtures.
 func (s Stats) UpperBound() int {
-  if s.Count == 0 {
-    return 0
-  }
-  if s.Count < 3 {
-    return s.Max
-  }
-  return int(math.Exp2(s.LogMean + 1.645*s.LogStdDev))
+	if s.Count == 0 {
+		return 0
+	}
+	if s.Count < 3 {
+		return s.Max
+	}
+	return int(math.Exp2(s.LogMean + 1.645*s.LogStdDev))
 }
 
 // quantile returns the value at the given fraction (0..1) using
 // nearest-rank on a sorted slice. Caller must pass sorted input.
 func quantile(sorted []int, q float64) int {
-  if len(sorted) == 0 {
-    return 0
-  }
-  if q <= 0 {
-    return sorted[0]
-  }
-  if q >= 1 {
-    return sorted[len(sorted)-1]
-  }
-  rank := int(math.Ceil(q*float64(len(sorted)))) - 1
-  if rank < 0 {
-    rank = 0
-  }
-  return sorted[rank]
+	if len(sorted) == 0 {
+		return 0
+	}
+	if q <= 0 {
+		return sorted[0]
+	}
+	if q >= 1 {
+		return sorted[len(sorted)-1]
+	}
+	rank := int(math.Ceil(q*float64(len(sorted)))) - 1
+	if rank < 0 {
+		rank = 0
+	}
+	return sorted[rank]
 }

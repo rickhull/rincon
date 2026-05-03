@@ -117,14 +117,21 @@ Phase 3a outcomes mapped to the predicted scenarios from
 
 ### Confirmed verdict (Phase 3b empirical, 2026-04-28)
 
+**IMPORTANT UPDATE (2026-04-30):** llm's limitations with OpenRouter and
+capability filtering make it unsuitable for production task use. See
+`docs/planning/GATEWAY_TRIPLE.md` for details.
+
 For Tier A pipe-shaped capabilities (input pre-supplied, no file
 discovery needed):
 
-1. **Use `llm`** — already the lightest path; no agentic harness
-   needed.
-2. **Pi-ask**: validated empirically. `pi-ask` produces clean
-   structured output on free-tier routes (openrouter/free) and paid
-   routes (mistral-large-latest scored 5/5/5/5).
+1. **Use `pi` or `pi-ask`** — validated empirically. Provides full
+   API control, gateway/provider/model compatibility, and works reliably
+   with free tiers (Gemini direct, Groq gateway). `pi-ask` produces clean
+   structured output on free-tier routes (gemini-2.5-flash, groq/llama-3.3)
+   and paid routes (mistral-large-latest scored 5/5/5/5).
+2. **`llm` as accessory only** — useful for quick testing, but llm-openrouter
+   lacks capability filtering, does not support openrouter/free properly,
+   and is overloaded on free tiers. Avoid for production tasks.
 3. **Dirac is not viable** for Tier A. DB-001 (malformed tool schema)
    fails before the model is invoked.
 

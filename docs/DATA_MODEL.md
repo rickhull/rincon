@@ -128,7 +128,9 @@ substantially in capability fit.
 
 ### 2. Provider
 
-A provider is the upstream service the harness ultimately talks to.
+A service is the LLM API surface a harness talks to. A provider is the model
+owner and, for direct routes, also the service. A gateway is a service that can
+reach provider-owned models through a separate API surface.
 
 Examples:
 
@@ -167,7 +169,6 @@ And the provider should not remain only an implication of argv
 templates. Rincon should eventually know, as data:
 
 - provider name (canonical, following pi's registry)
-- provider kind (`direct` vs `gateway`)
 - auth env vars (from `providers.overlay`, merged at generation time)
 - API base (from pi's `models.generated.ts`, harvested by `snorkel inhale`)
 - per-harness slug aliases (only where a harness diverges from canonical names)
@@ -257,29 +258,32 @@ All other providers use the canonical name across all harnesses.
 
 ### Model ID structure
 
-Model IDs follow a `<provider>/<native_model_id>` shape. The native model ID
-is whatever the provider uses internally — for gateways this often contains a
-slash (e.g. `anthropic/claude-sonnet-4.6` under openrouter), while direct
-providers use bare IDs (e.g. `claude-sonnet-4-6` under anthropic).
+Model IDs follow a `<service>/<service_model_id>` shape. For direct providers,
+the service is the provider and the service model ID is the provider-native
+bare ID (e.g. `claude-sonnet-4-6` under anthropic). For gateways, the service
+model ID usually contains upstream provider addressing (e.g.
+`anthropic/claude-sonnet-4.6` under openrouter).
 
 Examples:
 
-- `openrouter/openrouter/free` — provider=openrouter, native model ID=`openrouter/free`
-- `openrouter/qwen/qwen3-coder:free` — provider=openrouter, native model ID=`qwen/qwen3-coder:free`
-- `groq/llama-3.3-70b-versatile` — provider=groq, native model ID=`llama-3.3-70b-versatile`
+- `anthropic/claude-sonnet-4-6` — provider=anthropic, native model ID=`claude-sonnet-4-6`
+- `google/gemini-2.5-flash` — provider=google, native model ID=`gemini-2.5-flash`
 - `mistral/mistral-large-latest` — provider=mistral, native model ID=`mistral-large-latest`
-- `groq/meta-llama/llama-4-maverick-17b-128e-instruct` — provider=groq, native model ID contains a slash but is NOT a family segment
+- `deepseek/deepseek-v4-flash` — provider=deepseek, native model ID=`deepseek-v4-flash`
 
 The "family" concept from earlier versions of this doc is an interpretation
-layer, not a stored field. For gateways, the first segment of the native ID
-happens to be the upstream provider name. For direct providers hosting
-third-party models (e.g. groq hosting meta-llama), the slash is just part of
-the model's namespace. The snorkel catalog stores `{Provider, ID}` as two flat
-fields and does not attempt to parse the family segment.
+layer, not a stored field. For gateways, the first segment of the gateway model
+ID often names the upstream provider. For direct providers
+hosting third-party models (e.g. amazon-bedrock hosting anthropic models), any
+dot or colon separator is just part of the model's namespace. The snorkel
+catalog stores `{Provider, ID}` as two flat fields and does not attempt to
+parse the family segment.
 
-The `openrouter/free` router is a meta-model: it dynamically selects from
-available free-tier models matching the request's requirements. The
-resolved model varies between requests.
+Gateway examples:
+
+- `openrouter/qwen/qwen3-coder:free` — gateway=openrouter, upstream=qwen, model ID=`qwen/qwen3-coder:free`
+- `groq/llama-3.3-70b-versatile` — gateway=groq, first-party model
+- `openrouter/free` — meta-router that dynamically selects from available free-tier models
 
 This field matters because:
 
@@ -303,16 +307,11 @@ field, not just an opaque CLI arg.
 Resolution precedence (as implemented in `harness.ResolveRoute`):
 
 1. explicit `provider=` on the CLI wins over qualified-model inference
-2. otherwise, a qualified `model=` (e.g. `groq/llama-...`) infers the
+2. otherwise, a qualified `model=` (e.g. `anthropic/claude-...`) infers the
    provider from its prefix
 3. otherwise, the harness config's default provider is used
 4. when no model is set, the resolved provider's `default_model` from
    the catalog fills it in
-
-This makes `provider=openrouter model=mistral-large-latest` route via
-the OpenRouter gateway distinct from `provider=mistral
-model=mistral-large-latest` hitting Mistral directly — same model
-string, different upstream.
 
 For future harnesses like `aider` and `dirac`, model selection may be
 partly owned by the harness's own config and provider stack rather than
@@ -323,7 +322,7 @@ field; it means Rincon must sometimes treat it as:
 - inferred from harness config
 - or unresolved until runtime
 
-Gateway providers make another distinction useful:
+Gateway-aware routing needs one further distinction:
 
 - `requested_provider`
 - `resolved_provider`
@@ -349,8 +348,7 @@ Examples:
 - `https://api.anthropic.com`
 - `https://api.openai.com`
 - `https://generativelanguage.googleapis.com`
-- `https://openrouter.ai/api/v1`
-- `https://api.groq.com/openai/v1`
+- `https://api.mistral.ai`
 
 This is what `rincon reachability` should primarily probe at
 `level=network`.
@@ -423,7 +421,7 @@ the same reachability and escalation vocabulary:
 - per-capability harness priority lists
 - forge keys and default hosts/CLIs
 - provider key presence
-- default community model string (`openrouter/free`)
+- default community model string (`anthropic/claude-sonnet-4-6`)
 - direct endpoint reachability
 
 ### Partially reliable today
@@ -437,7 +435,7 @@ the same reachability and escalation vocabulary:
   current capability tiers (aider added; dirac and aider still need
   per-capability play-testing)
 - whether a route failure is best understood as `capacity` or `quota`
-- which model a gateway provider actually resolved
+- which model a gateway route actually resolved
 
 ### Not reliable enough yet
 
@@ -503,7 +501,6 @@ harness fleet:
 type Provider struct {
     Key          string
     Alias        string
-    Kind         Kind
     APIBase      string
     DefaultModel string
     KeyEnv       string
@@ -517,9 +514,9 @@ type Provider struct {
 }
 ```
 
-This is the current code shape in `internal/provider/catalog.go`. The
-generated table in `internal/provider/catalog_generated.go` is built by
-`snorkel exhale` from `internal/provider/models.json` plus
+This is the direct-provider code shape in `internal/provider/catalog.go`. The
+generated provider table in `internal/provider/catalog_generated.go` is built
+by `snorkel exhale` from `internal/provider/models.json` plus
 `internal/provider/providers.overlay`.
 
 Possible auth kinds:
@@ -529,24 +526,24 @@ Possible auth kinds:
 - `cli_login`
 - `app_token`
 
-Possible provider kinds:
-
-- `direct`
-  - example: `anthropic`, `openai`, `google`, `groq`
-- `gateway`
-  - example: `openrouter`, `vercel`
-
-Current catalog (generated from `models.json` + `providers.overlay`):
+Providers (direct only, all in catalog):
 
 - `anthropic`
 - `deepseek`
 - `google` (alias: `gemini`)
-- `groq` (gateway-compatible OpenAI API surface)
 - `mistral`
 - `openai`
-- `openrouter` (gateway)
 - `xai`
 - `zai`
+
+Gateways (separate generated gateway catalog):
+
+- `groq`
+- `openrouter`
+- `fireworks`
+- `huggingface`
+- `cloudflare-workers-ai`
+- `vercel-ai-gateway`
 
 Aspirational, not yet in catalog:
 
@@ -1029,12 +1026,12 @@ consumer appears.
 
 ### The problem
 
-Rincon qualifies model IDs with a provider prefix: `openrouter/qwen/qwen3-coder:free`,
-`deepseek/deepseek-v4-flash`, `groq/llama-3.3-70b-versatile`. Two tokens expand model IDs
+Rincon qualifies model IDs with a provider prefix: `anthropic/claude-sonnet-4-6`,
+`deepseek/deepseek-v4-flash`, `google/gemini-2.5-flash`. Two tokens expand model IDs
 in harness argv templates:
 
-- `{model}` — fully qualified: `openrouter/qwen/qwen3-coder:free`
-- `{provider_model}` — native ID (prefix stripped): `qwen/qwen3-coder:free`
+- `{model}` — fully qualified: `anthropic/claude-sonnet-4-6`
+- `{provider_model}` — native ID (prefix stripped): `claude-sonnet-4-6`
 
 The `{provider_model}` token is used by `llm`, `pi`, `pi-ask`,
 `pi-nav`, and `dirac`. These multi-provider harnesses have a default
@@ -1042,9 +1039,9 @@ provider, but a qualified `model=` or explicit `provider=` can select a
 different provider for the run.
 
 When a user passes `model=deepseek/deepseek-v4-flash` through the `llm` harness,
-`NativeModelID("openrouter", "deepseek/deepseek-v4-flash")` previously checked only
-for the `openrouter/` prefix. It didn't match, so the model was returned unchanged.
-The `llm` CLI then failed with `Unknown model: deepseek/deepseek-v4-flash` because it
+`NativeModelID("anthropic", "deepseek/deepseek-v4-flash")` checks for
+the `anthropic/` prefix. It doesn't match, so the model is returned unchanged.
+The `llm` CLI then fails with `Unknown model: deepseek/deepseek-v4-flash` because it
 needs just `deepseek-v4-flash`.
 
 ### Current solution
@@ -1063,8 +1060,8 @@ through the `llm` harness resolves provider first, then produces
 `provider_model=deepseek-v4-flash`, `provider_slug=deepseek`, and
 `requested_provider=deepseek`.
 
-If a caller explicitly sets `provider=openrouter
-model=deepseek/deepseek-v4-flash`, the explicit provider wins. The
+When gateways are re-added, a caller will be able to set `provider=openrouter
+model=deepseek/deepseek-v4-flash`. The explicit provider wins. The
 native ID remains `deepseek/deepseek-v4-flash`, which is the intended
 shape for a gateway route through OpenRouter.
 
@@ -1088,9 +1085,9 @@ These remain unresolved and should be answered incrementally.
    fields, or remain planning-only metadata?
 8. Should Rincon support bounded fallback across provider/model routes
    when a route fails for transient reasons like rate limiting?
-9. How should Rincon represent gateway providers like `openrouter` and
-   `vercel`: as ordinary providers plus extra route-resolution fields,
-   or as a distinct provider subclass?
+9. ~~How should Rincon represent gateways like `openrouter` and
+   `vercel-ai-gateway`?~~ Resolved: gateways are a separate concept from providers.
+   See `docs/planning/GATEWAY_PIVOT.md`.
 
 ## Recommended Next Steps
 

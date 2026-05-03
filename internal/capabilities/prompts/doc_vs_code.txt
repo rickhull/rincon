@@ -1,4 +1,7 @@
-Below you are given a documentation file and a code file it references, separated by file markers. Find drift between them: claims in the doc that the code does not back up, or behavior in the code that the doc misrepresents.
+Below you are given a documentation file path and a code file path. Open
+both files with your tools and find drift between them: claims in the doc
+that the code does not back up, or behavior in the code that the doc
+misrepresents.
 
 Produce a markdown report:
 
@@ -17,5 +20,4 @@ Rules:
 - If the doc references a symbol or file that does not exist in the code, that is drift.
 - If you find no drift, say so in Summary and leave the other sections empty.
 
-The inputs follow.
-
+The file paths follow.

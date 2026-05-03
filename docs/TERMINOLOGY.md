@@ -261,6 +261,137 @@ The `harness` is the bounded agent execution subsystem. It composes prompts,
 invokes an agent command configured in `.rincon.toml`, and produces structured
 outcomes.
 
+## Service
+
+A `service` is an LLM API surface that Rincon can route through. Services are
+the current umbrella term for providers and gateways. This term is useful
+during the pivot because providers and gateways expose similar operational
+surfaces: API base, auth, model listing, reachability, harness support, and
+route selection.
+
+The term may change later. For now, `service` means "provider or gateway" and
+does not imply that both are the same data type.
+
+The pi catalog (`models.generated.ts`) provides a flat list of API surfaces and
+their model IDs. Rincon's `snorkel exhale` classifies each entry as either a
+provider or a gateway.
+
+## Provider
+
+A `provider` is where a model belongs. It owns model identity. In Rincon's
+current catalog, a provider is also a direct API surface with its own
+authentication, base URL, and model catalog.
+
+Models come from providers. Gateways may expose provider models, but the
+gateway does not become the model's provider.
+
+Model IDs within a provider are flat (no provider-addressing namespace):
+
+```
+gemini-2.5-flash          # google provider
+claude-sonnet-4-6          # anthropic provider
+mistral-large-latest       # mistral provider
+```
+
+A provider's models are referenced by bare name within that provider's context,
+or by qualified name (`provider/model`) when the provider is not yet
+established.
+
+Examples: `anthropic`, `google`, `openai`, `deepseek`, `mistral`, `xai`,
+`zai`, `amazon-bedrock`, `cerebras`, `github-copilot`, `minimax`.
+
+## Gateway
+
+A `gateway` is an API surface that reaches models from one or more providers
+through gateway-owned authentication and routing. Gateways are not providers:
+they are access paths to provider-owned models.
+
+Gateways often use **provider-addressing** — their model IDs carry an upstream
+namespace prefix that identifies which provider the model belongs to.
+
+### Upstream
+
+An `upstream` is the provider that a gateway model originates from, as indicated
+by the namespace prefix in the model ID. For gateways, the upstream is
+identified by the first path segment before the `/`:
+
+```
+groq/meta-llama/llama-4-maverick-17b-128e-instruct
+ ^       ^          ^
+gateway upstream    model
+```
+
+The upstream is a logical provider identity, not necessarily a physical routing
+target. Groq hosts `meta-llama` models on its own TPU infra — the upstream
+identifies the model's origin, not where the inference runs.
+
+### Gateway first-party models
+
+A gateway may also serve its own first-party models without upstream addressing:
+
+```
+groq/compound             # groq's own model (no upstream)
+openrouter/free           # openrouter's own meta-router
+```
+
+These are bare model names within the gateway's namespace.
+
+For these models, the gateway is acting as the provider of that model identity.
+Rincon still represents the access surface as a gateway because the service as
+a whole has gateway semantics.
+
+### The gateway/provider distinction
+
+The litmus test is **provider-addressing**: does the service use model IDs that
+carry an upstream provider namespace (e.g., `meta-llama/`, `qwen/`,
+`anthropic/`)? If yes, it's a gateway. If the model namespace is flat
+(regardless of who originally trained the model), it's a provider.
+
+- `groq` is a **gateway**. It hosts third-party models on its own infra but
+  uses upstream-addressed model IDs (`meta-llama/llama-4-maverick-...`,
+  `moonshotai/kimi-k2-instruct`, `qwen/qwen3-32b`).
+- `openrouter` is a **gateway**. Its model IDs use upstream namespaces
+  (`nvidia/nemotron-...`, `anthropic/claude-sonnet-4-6`).
+- `amazon-bedrock` is a **provider**. It hosts third-party models but addresses
+  them in a flat namespace (`anthropic.claude-opus-4-6-v1`). No upstream
+  addressing.
+- `google-vertex` is a **provider** by the same reasoning — flat namespace.
+
+### Classification in the catalog
+
+`snorkel exhale` currently classifies services with a static expectation table
+informed by provider-addressing. Known gateways are emitted into the generated
+`gateways` map. Known direct providers with Rincon overlay entries are emitted
+into the generated `providers` map.
+
+The CLI mirrors the split:
+
+- `rincon services` lists the current union
+- `rincon providers` lists direct providers
+- `rincon gateways` lists gateways
+
+## Model Slug
+
+A `model slug` is the string Rincon uses to identify a model. It takes one of
+three forms depending on context:
+
+1. **Bare:** `gemini-2.5-flash` — service inferred from harness config
+2. **Qualified:** `google/gemini-2.5-flash` — provider explicit
+3. **Triple:** `groq/meta-llama/llama-4-maverick-17b-128e-instruct` — gateway
+   and upstream both explicit
+
+For gateway first-party models, the qualified form doubles as the slug:
+`groq/compound` (gateway + bare model, no upstream).
+
+See `docs/planning/GATEWAY_TRIPLE.md` for the full resolution semantics.
+
+## Route
+
+A `route` is the resolved pairing of a service (provider or gateway) and a
+model for a single harness invocation. Route resolution is the process of
+determining the effective service and model from harness config, CLI arguments,
+and model slug parsing.
+
 ## Enum Inventory
 
 These are the values in Rincon that behave like enums, or are close enough that
@@ -281,6 +412,7 @@ string types.
 | `action` | `ActionName` | flat command vocabulary (see below) |
 | `cli` | `CLIName` | `gh`, `glab`, `fj`, `tea` |
 | `forge` | `ForgeKey` | registry-backed, any key in `forges.config` |
+| `service kind` | — | `provider`, `gateway`; separate Go types, not a field on Provider |
 | `fatal error code` | `FatalCode` | `FATAL_ERROR_BAD_ARG`, `FATAL_ERROR_UNSUPPORTED`, `FATAL_ERROR_MISSING`, `FATAL_ERROR_UNAVAILABLE`, `FATAL_ERROR_NOT_FOUND`, `FATAL_ERROR_BAD_RESPONSE` |
 
 ### Action Vocabulary

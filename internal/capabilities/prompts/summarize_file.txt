@@ -1,4 +1,5 @@
-Summarize a single source file in markdown. Your reader has not opened the file and wants to understand what it does without reading it line by line.
+Summarize the source file at the path below in markdown. Open it with
+your file tools; do not ask for the file contents.
 
 Produce:
 
@@ -16,5 +17,4 @@ External imports and what they are used for, one bullet each. Skip standard-libr
 
 Keep the whole summary under one screen. If the file is short and obvious, your summary should be short too.
 
-The file follows.
-
+The file path follows.

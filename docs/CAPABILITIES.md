@@ -20,8 +20,8 @@ need.
 
 | Tier | Shape | Examples |
 |---|---|---|
-| **A** | Pipe-shaped, llm-friendly. Rincon prepares the input outside the harness; the harness reads its prompt and emits text. | `review_file`, `summarize_file`, `commit_message` |
-| **B** | Tool-using, repo-navigating. Harness reads multiple files, follows imports, sometimes edits files. | `scan_repo`, `propose_fix`, `triage_issue` |
+| **A** | Agentic, path-based, read-only. Rincon gives the harness file paths and prompt context; the harness opens what it needs. | `review_file`, `summarize_file`, `commit_message` |
+| **B** | Tool-using, repo-navigating. Harness reads file paths, follows imports, sometimes edits files. | `scan_repo`, `propose_fix`, `triage_issue` |
 | **C** | Meta / coordination. Recurring summaries built from forge state plus repo log; mostly Tier A in disguise. | `daily_digest`, `morning_briefing` |
 
 Tier A is the workhorse. Tier B is executable (promoted via scan_repo
@@ -40,7 +40,7 @@ type Entry struct {
     Tier           Tier
     Input          string   // none | file | files | diff | artifact
     Output         string   // report | issue | pull_request | comment | none
-    Tools          []string // minimum tool set; nil for pipe-shaped Tier A
+    Tools          []string // minimum tool set; nil for read-only Tier A
     Priority       []string // harness names, highest priority first
     TimeoutSeconds int      // optional per-capability hard timeout override
     Summary        string
@@ -51,7 +51,7 @@ type Entry struct {
 capability and takes precedence over the selected harness timeout. If it
 is unset, Rincon uses the harness timeout, then the CLI/default timeout.
 
-### Tier A — pipe-shaped (9)
+### Tier A — agentic, path-based (9)
 
 | Capability | Input | Output | Summary |
 |---|---|---|---|
@@ -67,8 +67,8 @@ is unset, Rincon uses the harness timeout, then the CLI/default timeout.
 
 Tier A capabilities have prompt templates embedded under
 `internal/capabilities/prompts/<name>.txt`. Rincon prepares the
-declared input (reads the file, runs `git diff`, etc.) before invoking
-the harness.
+declared input (captures file paths, runs `git diff`, etc.) before
+invoking the harness.
 
 ### Tier B — tool-using (9)
 
@@ -116,13 +116,14 @@ A capability declares how Rincon prepares its input. Five shapes:
 | Shape | How Rincon supplies it |
 |---|---|
 | `none` | Empty input; the agent walks the repo (Tier B) or runs from forge state alone (Tier C). |
-| `file` | Read the path from `cfg.File` and pipe contents into the prompt. |
-| `files` | Split `cfg.Files` on commas, read and concatenate with `--- file: <path> ---` markers. |
+| `file` | Read the path from `cfg.File` and pass the path into the prompt. Rincon still hashes the file contents for dedupe and outcome bookkeeping. |
+| `files` | Split `cfg.Files` on commas, verify each path, and pass the paths into the prompt as file markers. Rincon still hashes the file contents for dedupe and outcome bookkeeping. |
 | `diff` | Run `git diff <DiffBase>...<DiffHead>` (default `<repo-default-branch>...HEAD`) and pipe the result. |
 | `artifact` | Forge adapter fetch (`Read()`). Reference supplied via `id=NUMBER`; forge coordinates resolved from `.rincon.toml`. Title, state, labels, URL, and body are formatted as the input. |
 
-The input is supplied by Rincon *before* the harness runs. This is what
-keeps Tier A pipe-shaped.
+The input is supplied by Rincon *before* the harness runs. For file
+shapes, Rincon now supplies paths rather than inlining file contents so
+the agentic harness can open the files itself.
 
 ### Output channel
 
@@ -151,9 +152,9 @@ priority list is filtered to those that can supply at least that set.
 | Tool | Meaning | Harnesses |
 |---|---|---|
 | `read` | Open files in cwd | all |
-| `grep`, `find`, `ls` | Navigate worktree | all except `llm` |
-| `edit`, `write` | Modify files in cwd | all except `llm` |
-| `subprocess` | Exec arbitrary commands | `codex` (sandbox), `claude` (settings), `opencode` |
+| `grep`, `find`, `ls` | Navigate worktree | all |
+| `edit`, `write` | Modify files in cwd | `codex`, `claude`, `gemini`, `pi` |
+| `subprocess` | Exec arbitrary commands | `codex` (sandbox), `claude` (settings) |
 
 Tool requirements drive two capability-derived tokens at exec time:
 
@@ -295,8 +296,8 @@ The `do` action accepts these keys on top of the standard set:
 | Key | Use |
 |---|---|
 | `name=` | Capability name. Required. |
-| `file=` | Single-file input (input shape `file`). |
-| `files=` | Comma-separated paths (input shape `files`). |
+| `file=` | Single-file input. Rincon passes the file path (input shape `file`). |
+| `files=` | Comma-separated paths. Rincon passes file paths (input shape `files`). |
 | `diff_base=` | Base ref for diff input. Default repo default branch. |
 | `diff_head=` | Head ref for diff input. Default `HEAD`. |
 | `harness=` | Override the chosen harness by name. Optional. |
@@ -307,8 +308,8 @@ The `do` action accepts these keys on top of the standard set:
 Tier A capability prompts live under `internal/capabilities/prompts/`
 and ship embedded in the binary via `//go:embed prompts/*.txt`. Each
 prompt is self-contained: it includes its own instruction header and
-ends with a clearly marked input slot ("The file follows.", "The diff
-follows.", etc.) below which Rincon appends the prepared input.
+ends with a clearly marked input slot ("The file path follows.", "The
+diff follows.", etc.) below which Rincon appends the prepared input.
 
 Loader: `capabilities.LoadPrompt(name)`. Missing prompt returns
 `FATAL_ERROR_NOT_FOUND` with `prompt=<name>`.
@@ -335,7 +336,7 @@ shows:
 - `STATE=broken` if an executable entry somehow lacks its embedded prompt
 
 `internal/capabilities/probe.go` walks `HarnessNames` (`claude`,
-`codex`, `gemini`, `llm`, `opencode`, `pi`) and resolves each binary
+`codex`, `gemini`, `pi`, `pi-ask`, `pi-nav`) and resolves each binary
 on PATH using `diagnostics.CmdPath`. The harness rollup is still
 PATH-based; the `STATE` column is what distinguishes runnable work from
 catalog-only entries.

@@ -29,16 +29,16 @@ import "os"
 // An env var set to the empty string counts as set; use IsNonEmpty to
 // also require non-empty.
 func IsSet(name string) bool {
-  _, ok := os.LookupEnv(name)
-  return ok
+	_, ok := os.LookupEnv(name)
+	return ok
 }
 
 // IsNonEmpty reports whether name is present AND its value is
 // non-empty. The value is read into a local variable and discarded;
 // it is never returned, logged, or stored.
 func IsNonEmpty(name string) bool {
-  v, ok := os.LookupEnv(name)
-  return ok && v != ""
+	v, ok := os.LookupEnv(name)
+	return ok && v != ""
 }
 
 // ReadForProbe returns the value of name for use in an outbound key
@@ -47,5 +47,5 @@ func IsNonEmpty(name string) bool {
 // store, or marshal the returned string. Only call this from probe code
 // that sends the value directly in an HTTP request header or query param.
 func ReadForProbe(name string) string {
-  return os.Getenv(name)
+	return os.Getenv(name)
 }
