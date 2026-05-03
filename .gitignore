@@ -1,3 +1,6 @@
 .codex
 .envrc.mine
 .env
+
+# built by go
+bin/rincon

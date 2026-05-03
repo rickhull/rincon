@@ -76,6 +76,7 @@ Examples:
 
 - `gh`
 - `glab`
+- `fj`
 - `tea`
 
 Rincon's prototype targets major CLIs first. The internal adapter is the
@@ -147,9 +148,9 @@ Current default mappings are:
 
 - `github` -> `github.com` + `gh`
 - `gitlab` -> `gitlab.com` + `glab`
-- `codeberg` -> `codeberg.org` + `tea`
-- `gitea` -> `tea` with explicit `host=`
-- `forgejo` -> `tea` with explicit `host=`
+- `codeberg` -> `codeberg.org` + `fj`
+- `gitea` -> `gitea.com` + `tea`
+- `forgejo` -> explicit `host=` and a compatible CLI
 
 For GitHub via `gh`, Rincon currently uses:
 

@@ -1,7 +1,3 @@
 [tools]
 just = "latest"
-jq = "latest"
-gh = "latest"
 go = "latest"
-python = "latest"
-perl = "latest"
