@@ -50,19 +50,42 @@ type GuardrailsConfig struct {
 	BlockedPaths         []string `toml:"blocked_paths,omitempty"`
 }
 
+// AliasConfig holds a named model route: harness + provider + model + flags.
+// Core fields are harness, provider, model. Everything else in the TOML table
+// is a passthrough CLI flag for the target harness (--thinking → thinking,
+// --no-skills → no-skills). Passthrough flags are captured in the Flags map
+// during Read, not via a struct tag.
+type AliasConfig struct {
+	Harness  string         `toml:"harness"`
+	Provider string         `toml:"provider,omitempty"`
+	Model    string         `toml:"model,omitempty"`
+	Flags    map[string]any // passthrough --key value flags
+}
+
+// TickSlotConfig holds one capability assignment for the tick loop.
+type TickSlotConfig struct {
+	Capability string `toml:"capability"`
+	Alias      string `toml:"alias"`
+	Enabled    bool   `toml:"enabled"`
+	Order      int    `toml:"order,omitempty"`
+}
+
 // RinconConfig is the top-level structure of .rincon.toml.
 //
 // Harness is keyed by harness name (e.g. "claude", "llm"). A name present
 // here replaces the corresponding embedded default wholesale.
 type RinconConfig struct {
-	Forge      *ForgeConfig              `toml:"forge,omitempty"`
-	Issues     *IssuesConfig             `toml:"issues,omitempty"`
-	Guardrails *GuardrailsConfig         `toml:"guardrails,omitempty"`
-	Harness    map[string]*HarnessConfig `toml:"harness,omitempty"`
+	Forge      *ForgeConfig               `toml:"forge,omitempty"`
+	Issues     *IssuesConfig              `toml:"issues,omitempty"`
+	Guardrails *GuardrailsConfig          `toml:"guardrails,omitempty"`
+	Harness    map[string]*HarnessConfig  `toml:"harness,omitempty"`
+	Alias      map[string]*AliasConfig    `toml:"alias,omitempty"`
+	Tick       map[string]*TickSlotConfig `toml:"tick,omitempty"`
 }
 
 // Read decodes .rincon.toml at path. Returns an empty config (not an error)
-// when the file does not exist.
+// when the file does not exist. Alias blocks are decoded with passthrough
+// flags captured from the raw TOML map.
 func Read(path string) (*RinconConfig, error) {
 	cfg := &RinconConfig{}
 	data, err := os.ReadFile(path)
@@ -75,7 +98,41 @@ func Read(path string) (*RinconConfig, error) {
 	if err := toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
+	// Decode raw map for alias passthrough flags
+	if err := decodeAliasFlags(data, cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// decodeAliasFlags re-decodes the [alias.*] tables from raw TOML to capture
+// passthrough CLI flags (everything except harness/provider/model).
+func decodeAliasFlags(data []byte, cfg *RinconConfig) error {
+	if len(cfg.Alias) == 0 {
+		return nil
+	}
+	var raw struct {
+		Alias map[string]map[string]any `toml:"alias"`
+	}
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for name, rawMap := range raw.Alias {
+		ac := cfg.Alias[name]
+		if ac == nil {
+			continue
+		}
+		ac.Flags = make(map[string]any, len(rawMap))
+		for k, v := range rawMap {
+			switch k {
+			case "harness", "provider", "model":
+				// core fields, already decoded
+			default:
+				ac.Flags[k] = v
+			}
+		}
+	}
+	return nil
 }
 
 // Write encodes cfg and writes it to path, creating or replacing the file.

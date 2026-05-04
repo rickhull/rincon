@@ -75,14 +75,13 @@ func SelectOldestLabeled(sel artifactSelector, cfg *cli.Config) (*WorkItem, erro
 		id = art.ID
 	}
 	return &WorkItem{
-		Source:     SourceForgeIssue,
-		Capability: "triage_issue",
-		Artifact:   cli.ArtifactIssue,
-		ID:         id,
-		URL:        art.URL,
-		Title:      art.Title,
-		Body:       art.Body,
-		Repo:       art.Repo,
-		Labels:     append([]string(nil), art.Labels...),
+		Source:   SourceForgeIssue,
+		Artifact: cli.ArtifactIssue,
+		ID:       id,
+		URL:      art.URL,
+		Title:    art.Title,
+		Body:     art.Body,
+		Repo:     art.Repo,
+		Labels:   append([]string(nil), art.Labels...),
 	}, nil
 }

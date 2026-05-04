@@ -35,8 +35,8 @@ func TestSelectOldestLabeled(t *testing.T) {
 	if item.Source != SourceForgeIssue {
 		t.Fatalf("Source=%q, want %q", item.Source, SourceForgeIssue)
 	}
-	if item.Capability != "triage_issue" {
-		t.Fatalf("Capability=%q, want triage_issue", item.Capability)
+	if item.Capability != "" {
+		t.Fatalf("Capability=%q, want empty (set by caller)", item.Capability)
 	}
 	if item.ID != "42" {
 		t.Fatalf("ID=%q, want 42", item.ID)

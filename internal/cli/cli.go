@@ -65,6 +65,9 @@ type Config struct {
 	ConfigFound bool
 	GitRoot     string
 	Explicit    map[string]bool
+
+	// Resolved from .rincon.toml by applyProjectConfig. Not set by CLI args.
+	RinconConfig any // *config.RinconConfig
 }
 
 func DefaultConfig() Config {

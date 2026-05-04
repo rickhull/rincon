@@ -3,25 +3,40 @@ forge = "github"
 repo = "rickhull/rincon"
 label = "rincon"
 
-[rincon-md]
+# Tick slots: ordered capability assignments for `rincon tick`.
+# Each slot names a capability and the model alias to use.
+# enabled controls whether tick considers this slot.
+# order determines priority (lower = higher priority).
+
+[tick.rincon-md]
+capability = "summarize_file"
+alias = "mistral-large"
 enabled = false
-model = "mistral-large-free"
+order = 4
 
-[doc-vs-code]
+[tick.doc-vs-code]
+capability = "doc_vs_code"
+alias = "gemma-31b"
 enabled = true
-model = "gemma-31b-free"
+order = 3
 
-[triage-issue]
+[tick.triage-issue]
+capability = "triage_issue"
+alias = "mistral-medium"
 enabled = true
-model = "mistral-medium-free"
+order = 1
 
-[quick-review]
+[tick.quick-review]
+capability = "review_file"
+alias = "gemma-31b"
 enabled = true
-model = "gemini-default"
+order = 2
 
-# Model aliases (harness-specific)
+# Model aliases: named routes binding harness + provider + model + flags.
+# Keys after harness/provider/model are passthrough CLI flags for that harness.
+# --no-skills → no-skills = true, --thinking high → thinking = "high"
 
-[mistral-large-free]
+[alias.mistral-large]
 harness = "pi"
 provider = "mistral"
 model = "mistral-large-latest"
@@ -33,7 +48,7 @@ print = true
 no-session = true
 mode = "json"
 
-[mistral-medium-free]
+[alias.mistral-medium]
 harness = "pi"
 provider = "mistral"
 model = "mistral-medium-latest"
@@ -45,7 +60,7 @@ print = true
 no-session = true
 mode = "json"
 
-[mistral-small-free]
+[alias.mistral-small]
 harness = "pi"
 provider = "mistral"
 model = "mistral-small-latest"
@@ -57,7 +72,7 @@ print = true
 no-session = true
 mode = "json"
 
-[mistral-codestral-free]
+[alias.mistral-codestral]
 harness = "pi"
 provider = "mistral"
 model = "codestral-latest"
@@ -69,7 +84,7 @@ print = true
 no-session = true
 mode = "json"
 
-[gemma-31b-free]
+[alias.gemma-31b]
 harness = "pi"
 provider = "google"
 model = "gemma-4-31b-it"
@@ -81,7 +96,7 @@ print = true
 no-session = true
 mode = "json"
 
-[gemma-26b-free]
+[alias.gemma-26b]
 harness = "pi"
 provider = "google"
 model = "gemma-4-26b-a4b-it"
@@ -93,7 +108,7 @@ print = true
 no-session = true
 mode = "json"
 
-[groq-compound-free]
+[alias.groq-compound]
 harness = "pi"
 provider = "groq"
 model = "groq/compound"
@@ -104,9 +119,8 @@ no-context-files = true
 print = true
 no-session = true
 mode = "json"
-# Some groq models reject reasoning controls; default to thinking off.
 
-[groq-compound-mini-free]
+[alias.groq-compound-mini]
 harness = "pi"
 provider = "groq"
 model = "groq/compound-mini"
@@ -117,7 +131,6 @@ no-context-files = true
 print = true
 no-session = true
 mode = "json"
-# Some groq models reject reasoning controls; default to thinking off.
 
-[gemini-default]
+[alias.gemini-default]
 harness = "gemini"

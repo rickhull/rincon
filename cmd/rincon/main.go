@@ -24,6 +24,7 @@ import (
 	"github.com/rickhull/rincon/internal/provider"
 	"github.com/rickhull/rincon/internal/queue"
 	"github.com/rickhull/rincon/internal/readiness"
+	"github.com/rickhull/rincon/internal/route"
 	"github.com/rickhull/rincon/internal/state"
 )
 
@@ -233,6 +234,7 @@ func applyProjectConfig(cfg *cli.Config) error {
 	if err != nil {
 		return cli.FatalBadArg.With(fmt.Sprintf("reading %s: %v", p.ConfigPath, err))
 	}
+	cfg.RinconConfig = rc
 	return applyConfigDefaults(cfg, rc, p.Root)
 }
 
@@ -599,6 +601,12 @@ selector = "oldest-labeled"
 state = "open"
 limit = 20
 label = "rincon"
+
+[tick.triage-issue]
+capability = "triage_issue"
+alias = "default"
+enabled = true
+order = 1
 `)
 	return b.String()
 }
@@ -931,16 +939,13 @@ func runReachability(cfg *cli.Config, enc *json.Encoder) int {
 }
 
 func runTick(cfg *cli.Config, _ *json.Encoder) int {
+	rc, _ := cfg.RinconConfig.(*config.RinconConfig)
+	slots := route.SlotByOrder(rc)
+
 	if cfg.DryRun == 1 {
-		item, err := queue.SelectNext(cfg)
-		if err != nil {
-			return fail(err)
+		for _, slot := range slots {
+			fmt.Fprintf(os.Stdout, "tick: slot %s via alias %s\n", slot.Capability, slot.Alias)
 		}
-		if item == nil {
-			fmt.Fprintln(os.Stdout, "tick: no work item selected")
-			return 0
-		}
-		printTickSelection(item)
 		return 0
 	}
 
@@ -950,59 +955,81 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 	}
 	defer unlock()
 
-	item, err := queue.SelectNext(cfg)
-	if err != nil {
-		return fail(err)
-	}
-	if item == nil {
-		fmt.Fprintln(os.Stdout, "tick: no work item selected")
-		if err := state.Record(cfg.ProjectRoot, state.TickRecord{
-			Status: "no_work",
-		}); err != nil {
+	for _, slot := range slots {
+		item, err := selectForSlot(cfg, slot)
+		if err != nil {
 			return fail(err)
+		}
+		if item == nil {
+			continue
+		}
+
+		runCfg := *cfg
+		runCfg.Capability = slot.Capability
+		runCfg.Artifact = item.Artifact
+		runCfg.ID = item.ID
+		runCfg.WorkItemID = item.Source + ":" + item.ID
+		if runCfg.OutcomeDir == "" {
+			runCfg.OutcomeDir = paths.ProjectOutcomeDir(runCfg.ProjectRoot)
+		}
+
+		res, err := route.ResolveAliasForSlot(slot, rc, runCfg.RepoPath)
+		if err != nil {
+			return fail(fmt.Errorf("alias resolution for %q: %w", slot.Alias, err))
+		}
+		runCfg.Harness = res.HarnessName
+
+		fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s (%s)\n", runCfg.Capability, runCfg.Artifact, runCfg.ID, res.Summary())
+		pred := buildTickPrediction(&runCfg)
+		if pred != nil {
+			fmt.Fprintf(os.Stdout, "tick: prediction %d tokens (%s, %s, n=%d)\n",
+				pred.Value, pred.Confidence, pred.ContextRequired, pred.SampleCount)
+		}
+		outcome, err := harness.RunDoCalibrated(&runCfg, os.Stdout, pred)
+		if outcome != nil && outcome.OutcomeSummary != nil {
+			appendCalibrationSample(&runCfg, outcome)
+		}
+		status := "success"
+		if err != nil {
+			status = "error"
+		}
+		recordErr := state.Record(runCfg.ProjectRoot, state.TickRecord{
+			Status:     status,
+			Source:     item.Source,
+			Capability: slot.Capability,
+			Artifact:   item.Artifact.String(),
+			ID:         item.ID,
+			URL:        item.URL,
+			Title:      item.Title,
+			Error:      errorString(err),
+		})
+		if err != nil {
+			return fail(err)
+		}
+		if recordErr != nil {
+			return fail(recordErr)
 		}
 		return 0
 	}
 
-	runCfg := *cfg
-	runCfg.Capability = item.Capability
-	runCfg.Artifact = item.Artifact
-	runCfg.ID = item.ID
-	runCfg.WorkItemID = item.Source + ":" + item.ID
-	if runCfg.OutcomeDir == "" {
-		runCfg.OutcomeDir = paths.ProjectOutcomeDir(runCfg.ProjectRoot)
-	}
-	fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s\n", runCfg.Capability, runCfg.Artifact, runCfg.ID)
-	pred := buildTickPrediction(&runCfg)
-	if pred != nil {
-		fmt.Fprintf(os.Stdout, "tick: prediction %d tokens (%s, %s, n=%d)\n",
-			pred.Value, pred.Confidence, pred.ContextRequired, pred.SampleCount)
-	}
-	outcome, err := harness.RunDoCalibrated(&runCfg, os.Stdout, pred)
-	if outcome != nil && outcome.OutcomeSummary != nil {
-		appendCalibrationSample(&runCfg, outcome)
-	}
-	status := "success"
-	if err != nil {
-		status = "error"
-	}
-	recordErr := state.Record(runCfg.ProjectRoot, state.TickRecord{
-		Status:     status,
-		Source:     item.Source,
-		Capability: item.Capability,
-		Artifact:   item.Artifact.String(),
-		ID:         item.ID,
-		URL:        item.URL,
-		Title:      item.Title,
-		Error:      errorString(err),
-	})
-	if err != nil {
+	fmt.Fprintln(os.Stdout, "tick: no work item selected")
+	if err := state.Record(cfg.ProjectRoot, state.TickRecord{Status: "no_work"}); err != nil {
 		return fail(err)
 	}
-	if recordErr != nil {
-		return fail(recordErr)
-	}
 	return 0
+}
+
+func selectForSlot(cfg *cli.Config, slot *config.TickSlotConfig) (*queue.WorkItem, error) {
+	entry, ok := capabilities.FindEntry(slot.Capability)
+	if !ok {
+		return nil, nil
+	}
+	switch entry.Input {
+	case capabilities.InputArtifact:
+		return queue.SelectNext(cfg)
+	default:
+		return nil, nil
+	}
 }
 
 // buildTickPrediction loads calibration state and returns a prediction
@@ -1094,18 +1121,6 @@ func appendCalibrationSample(cfg *cli.Config, outcome *harness.Outcome) {
 	if err := store.Save(cfg.ProjectRoot); err != nil {
 		fmt.Fprintf(os.Stderr, "rincon: calibration save: %v\n", err)
 	}
-}
-
-func printTickSelection(item *queue.WorkItem) {
-	fmt.Fprintln(os.Stdout, "tick: selected work item")
-	fmt.Fprintf(os.Stdout, "  source:     %s\n", item.Source)
-	fmt.Fprintf(os.Stdout, "  capability: %s\n", item.Capability)
-	fmt.Fprintf(os.Stdout, "  artifact:   %s\n", item.Artifact)
-	fmt.Fprintf(os.Stdout, "  id:         %s\n", item.ID)
-	if item.URL != "" {
-		fmt.Fprintf(os.Stdout, "  url:        %s\n", item.URL)
-	}
-	fmt.Fprintf(os.Stdout, "  title:      %s\n", item.Title)
 }
 
 func errorString(err error) string {
