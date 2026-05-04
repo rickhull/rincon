@@ -123,3 +123,20 @@ func gitOutput(repoPath string, args ...string) (string, error) {
 	}
 	return string(out), nil
 }
+
+// TrackedFiles returns the list of files tracked by git in repoPath, using
+// git ls-files --cached. Respects .gitignore automatically. Returns relative
+// paths.
+func TrackedFiles(repoPath string) ([]string, error) {
+	out, err := gitOutput(repoPath, "ls-files", "--cached")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line != "" {
+			files = append(files, line)
+		}
+	}
+	return files, nil
+}

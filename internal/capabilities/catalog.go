@@ -114,6 +114,13 @@ var Catalog = []Entry{
 		Summary:            "Scan the repo for files matching a declared pattern.",
 	},
 	{
+		Name: "repo_file_audit", Tier: TierB, Input: InputFile, Output: OutputIssue,
+		StructuredContract: true,
+		Tools:              []string{"read", "grep", "find", "ls"},
+		Priority:           []string{"pi-nav", "pi", "gemini", "codex", "claude"},
+		Summary:            "Classify a random repo file and review it appropriately.",
+	},
+	{
 		Name: "trace_config", Tier: TierB, Input: InputFile, Output: OutputReport,
 		Tools:    []string{"read", "grep", "find", "ls"},
 		Priority: []string{"pi-nav", "pi", "gemini", "codex", "claude"},

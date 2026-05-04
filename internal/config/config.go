@@ -64,10 +64,12 @@ type AliasConfig struct {
 
 // TickSlotConfig holds one capability assignment for the tick loop.
 type TickSlotConfig struct {
-	Capability string `toml:"capability"`
-	Alias      string `toml:"alias"`
-	Enabled    bool   `toml:"enabled"`
-	Order      int    `toml:"order,omitempty"`
+	Capability     string `toml:"capability"`
+	Alias          string `toml:"alias"`
+	Enabled        bool   `toml:"enabled"`
+	Order          int    `toml:"order,omitempty"`
+	Interval       string `toml:"interval,omitempty"`
+	ReprocessAfter string `toml:"reprocess_after,omitempty"`
 }
 
 // RinconConfig is the top-level structure of .rincon.toml.

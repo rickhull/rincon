@@ -224,3 +224,70 @@ func TestDefaultBranchFallsBackToMaster(t *testing.T) {
 		t.Fatalf("DefaultBranch() = %q, want master", got)
 	}
 }
+
+func TestTrackedFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+
+	run("git", "init")
+	run("git", "config", "user.name", "Test User")
+	run("git", "config", "user.email", "test@example.com")
+
+	os.WriteFile(dir+"/a.go", []byte("package main"), 0644)
+	os.WriteFile(dir+"/b.go", []byte("package main"), 0644)
+	os.MkdirAll(dir+"/sub", 0755)
+	os.WriteFile(dir+"/sub/c.go", []byte("package sub"), 0644)
+	os.WriteFile(dir+"/ignored.txt", []byte("ignored"), 0644)
+
+	run("git", "add", "a.go", "b.go", "sub/c.go")
+	run("git", "commit", "-m", "initial")
+
+	files, err := TrackedFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]bool{}
+	for _, f := range files {
+		got[f] = true
+	}
+	for _, want := range []string{"a.go", "b.go", "sub/c.go"} {
+		if !got[want] {
+			t.Errorf("missing tracked file %q in %v", want, files)
+		}
+	}
+	if got["ignored.txt"] {
+		t.Error("ignored.txt should not appear in tracked files")
+	}
+}
+
+func TestTrackedFilesEmpty(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init", dir)
+	if cmd.Run() != nil {
+		t.Fatal("git init failed")
+	}
+
+	files, err := TrackedFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("expected no files, got %v", files)
+	}
+}

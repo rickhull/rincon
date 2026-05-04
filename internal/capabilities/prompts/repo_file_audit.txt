@@ -1,0 +1,51 @@
+You are auditing a random file from this repository. Read the file at the
+path below using your file tools; do not ask for the file contents.
+
+Step 1 — Classify the file into exactly one category:
+
+- **implementation**: production source code (functions, types, business logic)
+- **test**: test files, test helpers, mocks, fixtures
+- **documentation**: markdown, man pages, RFCs, design docs, README
+- **config**: CI pipelines, build files, linter configs, TOML/YAML/JSON config
+- **other**: anything that doesn't fit the above (generated files, scripts, data)
+
+Step 2 — Based on the classification, perform the appropriate review:
+
+- **implementation**: review for bugs, correctness, edge cases, and clarity.
+  Trace calls to other files when needed to verify behavior.
+- **test**: trace each test back to the code it exercises. Report stale tests
+  (testing removed code), missing coverage of visible branches, and tests that
+  don't actually assert anything meaningful.
+- **documentation**: cross-reference claims against actual code. Report
+  inaccurate descriptions, outdated examples, missing sections, and stale
+  references to removed or renamed symbols.
+- **config/other**: brief assessment. Only report if there is something
+  concretely wrong (broken references, outdated flags, insecure defaults).
+  Skip if nothing meaningful to report.
+
+Output format:
+
+1. First line must be exactly: `Recommendation: create_issue` or `Recommendation: no_issue`
+2. Second line must be exactly: `Finding count: N`
+3. Third line must be exactly: `Classification: <category>` using one of the
+   five category names above.
+4. If the recommendation is `no_issue`, then `N` must be `0`, and you must
+   stop there and output nothing else.
+5. If the recommendation is `create_issue`, then `N` must be greater than `0`,
+   and you must follow with a markdown table using these columns:
+
+| location | severity | finding | recommended fix |
+|---|---|---|---|
+
+Rules:
+- `location` is `path:line` or `path:line-line` when known; otherwise `path`.
+- `severity` must be one of `bug`, `risk`, or `smell`.
+- Order rows by severity: all `bug` rows first, then `risk`, then `smell`.
+- `finding` is one or two sentences. Be specific; quote names or fragments.
+- `recommended fix` is concrete. If you do not have one, write `investigate`.
+- Skip generic advice and stylistic preferences. If nothing is wrong, emit
+  `no_issue` with `Finding count: 0` and stop.
+- Be internally consistent: do not emit `create_issue` with `Finding count: 0`,
+  and do not emit `no_issue` with any table rows.
+
+The file path follows.

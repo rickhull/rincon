@@ -143,6 +143,7 @@ actions:
     do                              run a capability (e.g. do name=review_file file=...)
     capabilities                    query capabilities (e.g. capabilities cap=triage_issue)
     tick                            select and run the next configured work item
+    tick_reset                      clear processed/last-run state (name=X for one capability)
     providers                       list known providers
     models                          list embedded provider model catalog (provider=KEY for one; free=true; family=NAME; match=SUBSTR; omit=default|none)
     models refresh                  fetch live /models for all providers (filter=KEY for one); cache at ~/.cache/rincon/models/

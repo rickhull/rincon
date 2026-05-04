@@ -30,13 +30,13 @@ default: build::default test::default
 # Remove build artifacts.
 clean: build::clean
 
-# Format all Go source directories to standard Go tabs.
+# DEPRECATED: use git clean/smudge filters instead (no-op kept for muscle memory).
 fmt:
-  gofmt -w cmd internal
+  @echo 'rincon: fmt is deprecated; tabs/spaces are managed by git clean/smudge filters'
 
-# Convert Go tabs to two spaces for agent edit compatibility.
-fmt-space: fmt
-  find cmd internal -name '*.go' -exec sh -c 'for f do awk '"'"'BEGIN { tab = sprintf("%c", 9) } { gsub(tab, "  "); print }'"'"' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done' sh '{}' +
+# DEPRECATED: use git clean/smudge filters instead (no-op kept for muscle memory).
+fmt-space:
+  @echo 'rincon: fmt-space is deprecated; tabs/spaces are managed by git clean/smudge filters'
 
 # Run one bounded agent task against a repository.
 run: build::default

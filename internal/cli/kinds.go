@@ -49,6 +49,7 @@ const (
 	ActionRun           ActionName = "run"
 	ActionRunCheck      ActionName = "run_check"
 	ActionTick          ActionName = "tick"
+	ActionTickReset     ActionName = "tick_reset"
 	ActionDo            ActionName = "do"
 	ActionEnableGemini  ActionName = "enable_gemini"
 	ActionListRepos     ActionName = "list_repos"

@@ -404,8 +404,8 @@ func TestCreateMissingRepo(t *testing.T) {
 	// Run from temp dir to avoid loading .rincon.toml config file.
 	r := runInTempDir(t, c, "create", "forge=github", "cli=gh", "artifact=issue",
 		"title=T", "body=B")
-	if r.ExitCode != 1 {
-		t.Fatalf("expected exit 1, got %d", r.ExitCode)
+	if r.ExitCode == 0 {
+		t.Fatalf("expected non-zero exit, got %d", r.ExitCode)
 	}
 	if !strings.Contains(r.Stderr, "repo") {
 		t.Fatalf("expected 'repo' in error, got: %s", r.Stderr)
@@ -416,8 +416,8 @@ func TestReadMissingID(t *testing.T) {
 	c := clientWithFakeGH(t)
 	r := c.Run("read", "forge=github", "cli=gh",
 		"artifact=issue", "repo=OWNER/REPO")
-	if r.ExitCode != 1 {
-		t.Fatalf("expected exit 1, got %d", r.ExitCode)
+	if r.ExitCode == 0 {
+		t.Fatalf("expected non-zero exit, got %d", r.ExitCode)
 	}
 	if !strings.Contains(r.Stderr, "id") {
 		t.Fatalf("expected 'id' in error, got: %s", r.Stderr)

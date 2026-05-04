@@ -67,6 +67,7 @@ var actionHandlers = map[cli.ActionName]actionHandler{
 	cli.ActionRun:           runHarnessTask,
 	cli.ActionRunCheck:      runHarnessCheck,
 	cli.ActionTick:          runTick,
+	cli.ActionTickReset:     runTickReset,
 	cli.ActionDo:            runDo,
 	cli.ActionProviders:     runProviders,
 	cli.ActionModels:        runModels,
@@ -955,8 +956,13 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 	}
 	defer unlock()
 
+	st, err := state.Load(cfg.ProjectRoot)
+	if err != nil {
+		return fail(err)
+	}
+
 	for _, slot := range slots {
-		item, err := selectForSlot(cfg, slot)
+		item, err := selectForSlot(cfg, slot, st)
 		if err != nil {
 			return fail(err)
 		}
@@ -969,6 +975,9 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 		runCfg.Artifact = item.Artifact
 		runCfg.ID = item.ID
 		runCfg.WorkItemID = item.Source + ":" + item.ID
+		if item.Source == queue.SourceRandomFile {
+			runCfg.File = item.ID
+		}
 		if runCfg.OutcomeDir == "" {
 			runCfg.OutcomeDir = paths.ProjectOutcomeDir(runCfg.ProjectRoot)
 		}
@@ -979,7 +988,17 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 		}
 		runCfg.Harness = res.HarnessName
 
-		fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s (%s)\n", runCfg.Capability, runCfg.Artifact, runCfg.ID, res.Summary())
+		artifactLabel := runCfg.Artifact.String()
+		artifactID := runCfg.ID
+		if item.Source == "scheduled" {
+			artifactLabel = "scheduled"
+			artifactID = "-"
+		}
+		if item.Source == queue.SourceRandomFile {
+			artifactLabel = "file"
+			artifactID = item.ID
+		}
+		fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s (%s)\n", runCfg.Capability, artifactLabel, artifactID, res.Summary())
 		pred := buildTickPrediction(&runCfg)
 		if pred != nil {
 			fmt.Fprintf(os.Stdout, "tick: prediction %d tokens (%s, %s, n=%d)\n",
@@ -997,17 +1016,26 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 			Status:     status,
 			Source:     item.Source,
 			Capability: slot.Capability,
-			Artifact:   item.Artifact.String(),
-			ID:         item.ID,
+			Artifact:   runCfg.Artifact.String(),
+			ID:         runCfg.ID,
 			URL:        item.URL,
 			Title:      item.Title,
 			Error:      errorString(err),
 		})
-		if err != nil {
-			return fail(err)
-		}
 		if recordErr != nil {
 			return fail(recordErr)
+		}
+		if status == "success" {
+			if item.Source == queue.SourceForgeIssue && item.ID != "" {
+				_ = state.MarkProcessed(runCfg.ProjectRoot, item.Source, item.ID)
+			}
+			if item.Source == queue.SourceRandomFile && item.ID != "" {
+				_ = state.MarkProcessed(runCfg.ProjectRoot, "file", item.ID)
+			}
+			_ = state.MarkRun(runCfg.ProjectRoot, slot.Capability)
+		}
+		if err != nil {
+			return fail(err)
 		}
 		return 0
 	}
@@ -1019,17 +1047,45 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 	return 0
 }
 
-func selectForSlot(cfg *cli.Config, slot *config.TickSlotConfig) (*queue.WorkItem, error) {
+func selectForSlot(cfg *cli.Config, slot *config.TickSlotConfig, st *state.State) (*queue.WorkItem, error) {
 	entry, ok := capabilities.FindEntry(slot.Capability)
 	if !ok {
 		return nil, nil
 	}
 	switch entry.Input {
 	case capabilities.InputArtifact:
-		return queue.SelectNext(cfg)
+		return queue.SelectNext(cfg, st.Processed)
+	case capabilities.InputFile:
+		if !st.IsCapabilityDue(slot.Capability, slot.Interval) {
+			return nil, nil
+		}
+		return queue.SelectRandomFile(cfg.RepoPath, st, slot.ReprocessAfter)
+	case capabilities.InputNone, capabilities.InputFiles, capabilities.InputDiff:
+		if !st.IsCapabilityDue(slot.Capability, slot.Interval) {
+			return nil, nil
+		}
+		return &queue.WorkItem{
+			Source:     "scheduled",
+			Capability: slot.Capability,
+		}, nil
 	default:
 		return nil, nil
 	}
+}
+
+func runTickReset(cfg *cli.Config, _ *json.Encoder) int {
+	if cfg.Capability != "" {
+		if err := state.ResetCapability(cfg.ProjectRoot, cfg.Capability); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(os.Stdout, "reset last-run for %s\n", cfg.Capability)
+		return 0
+	}
+	if err := state.ResetAll(cfg.ProjectRoot); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintln(os.Stdout, "reset all processed and last-run state")
+	return 0
 }
 
 // buildTickPrediction loads calibration state and returns a prediction

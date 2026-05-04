@@ -90,16 +90,15 @@ func reachabilityIntegration(cfg *cli.Config) (ReachabilitySuiteReport, error) {
 		np := probe.NetworkProbe{URL: spec.APIBase}
 		nr := np.Run(context.Background())
 		item := ReachabilityResourceReport{
-			Kind:           spec.Kind,
-			Name:           spec.Name,
-			Source:         spec.Source,
-			Forge:          spec.Forge,
-			Harness:        spec.Harness,
-			Provider:       spec.Provider,
-			Model:          spec.Model,
-			QualifiedModel: spec.QualifiedModel,
-			APIBase:        spec.APIBase,
-			TargetHost:     nr.Hostname,
+			Kind:       spec.Kind,
+			Name:       spec.Name,
+			Source:     spec.Source,
+			Forge:      spec.Forge,
+			Harness:    spec.Harness,
+			Provider:   spec.Provider,
+			Model:      spec.Model,
+			APIBase:    spec.APIBase,
+			TargetHost: nr.Hostname,
 			Network: ReachabilityProbe{
 				DNSReachable:  nr.DNSReachable,
 				TCPReachable:  nr.TCPReachable,
@@ -263,134 +262,6 @@ func TestAuthStageKeyPresent(t *testing.T) {
 	}
 }
 
-func TestAuthStageLLMPluginMissing(t *testing.T) {
-	old := llmPluginsList
-	t.Cleanup(func() { llmPluginsList = old })
-	llmPluginsList = func() ([]string, error) { return []string{"llm-mistral"}, nil }
-
-	t.Setenv("XAI_API_KEY", "test-value-for-reachability")
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "xai",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusPluginMissing {
-		t.Fatalf("status = %q, want plugin_missing", stage.Status)
-	}
-}
-
-func TestAuthStageLLMPluginPresent(t *testing.T) {
-	old := llmPluginsList
-	t.Cleanup(func() { llmPluginsList = old })
-	llmPluginsList = func() ([]string, error) { return []string{"llm-mistral"}, nil }
-
-	t.Setenv("MISTRAL_API_KEY", "test-value-for-reachability")
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "mistral",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusKeyPresent {
-		t.Fatalf("status = %q, want key_present", stage.Status)
-	}
-	if !strings.Contains(stage.Detail, "llm-mistral installed") {
-		t.Fatalf("detail = %q", stage.Detail)
-	}
-	if !strings.Contains(stage.Detail, "will bridge to LLM_MISTRAL_KEY") {
-		t.Fatalf("detail = %q, want bridging mention", stage.Detail)
-	}
-}
-
-func TestAuthStageLLMDirectKey(t *testing.T) {
-	old := llmPluginsList
-	t.Cleanup(func() { llmPluginsList = old })
-	llmPluginsList = func() ([]string, error) { return []string{"llm-mistral"}, nil }
-
-	t.Setenv("LLM_MISTRAL_KEY", "direct-llm-key-value")
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "mistral",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusKeyPresent {
-		t.Fatalf("status = %q, want key_present", stage.Status)
-	}
-	if !strings.Contains(stage.Detail, "LLM_MISTRAL_KEY present (direct)") {
-		t.Fatalf("detail = %q, want direct mention", stage.Detail)
-	}
-}
-
-func TestAuthStageLLMBothKeysMissing(t *testing.T) {
-	t.Setenv("DEEPSEEK_API_KEY", "")
-	t.Setenv("LLM_DEEPSEEK_KEY", "")
-
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "deepseek",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusKeyMissing {
-		t.Fatalf("status = %q, want key_missing", stage.Status)
-	}
-	if !strings.Contains(stage.Detail, "DEEPSEEK_API_KEY") || !strings.Contains(stage.Detail, "LLM_DEEPSEEK_KEY") {
-		t.Fatalf("detail = %q, want both var names", stage.Detail)
-	}
-}
-
-func TestAuthStageLLMModelCacheStale(t *testing.T) {
-	oldPlugins := llmPluginsList
-	oldModels := llmModelCount
-	t.Cleanup(func() {
-		llmPluginsList = oldPlugins
-		llmModelCount = oldModels
-	})
-	llmPluginsList = func() ([]string, error) { return []string{"llm-mistral"}, nil }
-	llmModelCount = func(_ string) (int, error) { return 0, nil }
-
-	t.Setenv("MISTRAL_API_KEY", "test-value")
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "mistral",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusKeyPresent {
-		t.Fatalf("status = %q, want key_present", stage.Status)
-	}
-	if !strings.Contains(stage.Detail, "model cache empty") {
-		t.Fatalf("detail = %q, want cache hint", stage.Detail)
-	}
-}
-
-func TestAuthStageLLMModelCachePopulated(t *testing.T) {
-	oldPlugins := llmPluginsList
-	oldModels := llmModelCount
-	t.Cleanup(func() {
-		llmPluginsList = oldPlugins
-		llmModelCount = oldModels
-	})
-	llmPluginsList = func() ([]string, error) { return []string{"llm-mistral"}, nil }
-	llmModelCount = func(_ string) (int, error) { return 5, nil }
-
-	t.Setenv("MISTRAL_API_KEY", "test-value")
-	spec := reachabilitySpec{
-		Kind:     ReachabilityResourceProvider,
-		Harness:  "llm",
-		Provider: "mistral",
-	}
-	stage := authStage(spec)
-	if stage.Status != ReachabilityStatusKeyPresent {
-		t.Fatalf("status = %q, want key_present", stage.Status)
-	}
-	if strings.Contains(stage.Detail, "cache empty") {
-		t.Fatalf("detail = %q, should not mention cache", stage.Detail)
-	}
-}
-
 func TestAuthStageKeyMissing(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 
@@ -438,9 +309,8 @@ func TestModelStageCatalogUnknown(t *testing.T) {
 
 func TestModelStageCatalogAccepted(t *testing.T) {
 	spec := reachabilitySpec{
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "anthropic/claude-sonnet-4-6",
+		Provider: "anthropic",
+		Model:    "claude-sonnet-4-6",
 	}
 	stage := modelStage(spec)
 	if stage.Status != ReachabilityStatusModelAccepted {
@@ -451,134 +321,14 @@ func TestModelStageCatalogAccepted(t *testing.T) {
 	}
 }
 
-func TestModelStageOpenRouterUnknown(t *testing.T) {
+func TestModelStageUnknownModel(t *testing.T) {
 	spec := reachabilitySpec{
-		Provider:       "anthropic",
-		Model:          "nonexistent-model",
-		QualifiedModel: "anthropic/nonexistent-model",
+		Provider: "anthropic",
+		Model:    "nonexistent-model",
 	}
 	stage := modelStage(spec)
 	if stage.Status != ReachabilityStatusModelUnknown {
 		t.Fatalf("status = %q, want model_unknown", stage.Status)
-	}
-}
-
-func TestProbePrefixedModelAccepted(t *testing.T) {
-	spec := reachabilitySpec{
-		Harness:        "pi",
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "anthropic/claude-sonnet-4-6",
-	}
-	stage := probePrefixedModel(spec)
-	if stage.Status != ReachabilityStatusModelAccepted {
-		t.Fatalf("status = %q, want model_accepted", stage.Status)
-	}
-}
-
-func TestProbePrefixedModelAcceptedForDirac(t *testing.T) {
-	spec := reachabilitySpec{
-		Harness:        "dirac",
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "anthropic/claude-sonnet-4-6",
-	}
-	stage := harnessModelStage(spec)
-	if stage.Status != ReachabilityStatusModelAccepted {
-		t.Fatalf("status = %q, want model_accepted", stage.Status)
-	}
-}
-
-func TestProbePrefixedModelMissingPrefix(t *testing.T) {
-	spec := reachabilitySpec{
-		Harness:        "opencode",
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "claude-sonnet-4-6",
-	}
-	stage := probePrefixedModel(spec)
-	if stage.Status != ReachabilityStatusModelUnknown {
-		t.Fatalf("status = %q, want model_unknown", stage.Status)
-	}
-}
-
-func TestProbePrefixedModelEmpty(t *testing.T) {
-	spec := reachabilitySpec{Harness: "pi"}
-	stage := probePrefixedModel(spec)
-	if stage.Status != ReachabilityStatusDeferred {
-		t.Fatalf("status = %q, want deferred", stage.Status)
-	}
-}
-
-func TestProbeLLMModelVisibleNoRefresh(t *testing.T) {
-	spec := reachabilitySpec{
-		Harness:        "llm",
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "anthropic/claude-sonnet-4-6",
-	}
-	stage := probeLLMModelVisible(spec)
-	if stage.Status != ReachabilityStatusModelAccepted {
-		t.Fatalf("status = %q, want model_accepted", stage.Status)
-	}
-	if !strings.Contains(stage.Detail, "no refresh needed") {
-		t.Fatalf("detail = %q, want no refresh mention", stage.Detail)
-	}
-}
-
-func TestProbeLLMModelVisibleFound(t *testing.T) {
-	old := llmModelsOutput
-	t.Cleanup(func() { llmModelsOutput = old })
-	llmModelsOutput = func() (string, error) {
-		return "anthropic: anthropic/claude-sonnet-4-6\nmistral: mistral/mistral-large-latest\n", nil
-	}
-
-	spec := reachabilitySpec{
-		Harness:        "llm",
-		Provider:       "anthropic",
-		Model:          "claude-sonnet-4-6",
-		QualifiedModel: "anthropic/claude-sonnet-4-6",
-	}
-	stage := probeLLMModelVisible(spec)
-	if stage.Status != ReachabilityStatusModelAccepted {
-		t.Fatalf("status = %q, want model_accepted", stage.Status)
-	}
-}
-
-func TestProbeLLMModelVisibleNotFound(t *testing.T) {
-	old := llmModelsOutput
-	t.Cleanup(func() { llmModelsOutput = old })
-	llmModelsOutput = func() (string, error) {
-		return "mistral: mistral/other-model\n", nil
-	}
-
-	spec := reachabilitySpec{
-		Harness:        "llm",
-		Provider:       "mistral",
-		Model:          "mistral-large-latest",
-		QualifiedModel: "mistral/mistral-large-latest",
-	}
-	stage := probeLLMModelVisible(spec)
-	if stage.Status != ReachabilityStatusModelUnknown {
-		t.Fatalf("status = %q, want model_unknown", stage.Status)
-	}
-}
-
-func TestCombineModelStagesBothAccepted(t *testing.T) {
-	a := ReachabilityStage{Status: ReachabilityStatusModelAccepted, Detail: "provider ok"}
-	b := ReachabilityStage{Status: ReachabilityStatusModelAccepted, Detail: "harness ok"}
-	got := combineModelStages(a, b)
-	if got.Status != ReachabilityStatusModelAccepted {
-		t.Fatalf("status = %q, want model_accepted", got.Status)
-	}
-}
-
-func TestCombineModelStagesWorstWins(t *testing.T) {
-	a := ReachabilityStage{Status: ReachabilityStatusModelAccepted, Detail: "provider ok"}
-	b := ReachabilityStage{Status: ReachabilityStatusModelUnknown, Detail: "harness bad"}
-	got := combineModelStages(a, b)
-	if got.Status != ReachabilityStatusModelUnknown {
-		t.Fatalf("status = %q, want model_unknown", got.Status)
 	}
 }
 
@@ -614,7 +364,7 @@ func TestReachabilityAuthLevel(t *testing.T) {
 	}
 }
 
-func TestReachabilityQualifiedModel(t *testing.T) {
+func TestReachabilityProviderModelPopulated(t *testing.T) {
 	fakeNetwork(t)
 
 	cfg := cli.DefaultConfig()
@@ -625,21 +375,21 @@ func TestReachabilityQualifiedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawQualified bool
+	var sawModel bool
 	for _, item := range report.Resources {
 		if item.Kind == ReachabilityResourceProvider && item.Model != "" {
-			if item.QualifiedModel == "" {
-				t.Fatalf("provider %q has model %q but no qualified_model", item.Provider, item.Model)
+			sawModel = true
+			if item.APIBase == "" {
+				t.Fatalf("provider %q has model %q but no api_base", item.Provider, item.Model)
 			}
-			sawQualified = true
 		}
 	}
-	if !sawQualified {
-		t.Fatal("expected at least one provider resource with a qualified model")
+	if !sawModel {
+		t.Fatal("expected at least one provider resource with a model")
 	}
 }
 
-func TestReachabilityIncludesDirac(t *testing.T) {
+func TestReachabilityIncludesCurrentHarnesses(t *testing.T) {
 	fakeNetwork(t)
 
 	cfg := cli.DefaultConfig()
@@ -647,29 +397,24 @@ func TestReachabilityIncludesDirac(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawAnthropic bool
-	providers := map[string]bool{}
+
+	harnessProviders := map[string]map[string]bool{}
 	for _, item := range report.Resources {
-		if item.Harness != "dirac" {
+		if item.Harness == "" || item.Provider == "" {
 			continue
 		}
-		providers[item.Provider] = true
-		if item.QualifiedModel == "" {
-			t.Fatalf("dirac resource missing qualified model: %+v", item)
+		if harnessProviders[item.Harness] == nil {
+			harnessProviders[item.Harness] = map[string]bool{}
 		}
-		if item.Provider == "anthropic" {
-			sawAnthropic = true
-		}
+		harnessProviders[item.Harness][item.Provider] = true
 	}
-	if len(providers) == 0 {
-		t.Fatalf("dirac resource not found: %+v", report.Resources)
-	}
-	if !sawAnthropic {
-		t.Fatalf("dirac providers missing anthropic: %v", providers)
-	}
-	for _, want := range []string{"anthropic", "google", "mistral", "deepseek", "xai", "zai"} {
-		if !providers[want] {
-			t.Errorf("dirac providers missing %q: %v", want, providers)
+
+	// claude, codex, gemini have fixed providers; pi/pi-ask/pi-nav are
+	// multi-provider with no default, so reachability doesn't generate
+	// specs for them.
+	for _, harness := range []string{"claude", "codex", "gemini"} {
+		if len(harnessProviders[harness]) == 0 {
+			t.Errorf("reachability missing harness %q: %+v", harness, harnessProviders)
 		}
 	}
 }
@@ -683,25 +428,13 @@ func TestReachabilityUsesRealHarnessDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var sawAiderAsk, sawPiAsk, sawGoogleGemini bool
+	var sawGoogleGemini bool
 	for _, item := range report.Resources {
-		if item.Harness == "aider-ask" && item.Provider == "anthropic" {
-			sawAiderAsk = true
-		}
-		if item.Harness == "pi-ask" && item.Provider == "anthropic" {
-			sawPiAsk = true
-		}
 		if item.Harness == "gemini" && item.Provider == "google" {
 			sawGoogleGemini = true
 		}
 	}
 
-	if !sawAiderAsk {
-		t.Fatalf("reachability missing aider-ask default harness: %+v", report.Resources)
-	}
-	if !sawPiAsk {
-		t.Fatalf("reachability missing pi-ask default harness: %+v", report.Resources)
-	}
 	if !sawGoogleGemini {
 		t.Fatalf("reachability did not normalize gemini provider alias to google: %+v", report.Resources)
 	}
