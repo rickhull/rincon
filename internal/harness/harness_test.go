@@ -234,25 +234,27 @@ func TestClassifyFailure(t *testing.T) {
 		name     string
 		stderr   string
 		exitCode int
+		timedOut bool
 		want     FailureClass
 	}{
-		{"capacity rate limit", "Error: rate limit exceeded", 1, FailureCapacity},
-		{"capacity litellm stdout", "litellm.RateLimitError: GroqException rate_limit_exceeded", 0, FailureCapacity},
-		{"capacity dns stdout", "Temporary failure in name resolution", 0, FailureCapacity},
-		{"capacity 429", "HTTP 429 Too Many Requests", 1, FailureCapacity},
-		{"capacity too many requests", "too many requests, please retry", 1, FailureCapacity},
-		{"capacity overloaded", "server is overloaded", 1, FailureCapacity},
-		{"quota daily limit", "daily limit exceeded for this API", 1, FailureQuota},
-		{"quota monthly", "monthly limit reached", 1, FailureQuota},
-		{"quota billing", "billing hard limit has been exceeded", 1, FailureQuota},
-		{"invocation generic", "something went wrong", 1, FailureInvocation},
-		{"none success", "", 0, FailureNone},
+		{"capacity rate limit", "Error: rate limit exceeded", 1, false, FailureCapacity},
+		{"capacity litellm stdout", "litellm.RateLimitError: GroqException rate_limit_exceeded", 0, false, FailureCapacity},
+		{"capacity dns stdout", "Temporary failure in name resolution", 0, false, FailureCapacity},
+		{"capacity 429", "HTTP 429 Too Many Requests", 1, false, FailureCapacity},
+		{"capacity too many requests", "too many requests, please retry", 1, false, FailureCapacity},
+		{"capacity overloaded", "server is overloaded", 1, false, FailureCapacity},
+		{"quota daily limit", "daily limit exceeded for this API", 1, false, FailureQuota},
+		{"quota monthly", "monthly limit reached", 1, false, FailureQuota},
+		{"quota billing", "billing hard limit has been exceeded", 1, false, FailureQuota},
+		{"timeout", "", 1, true, FailureTimeout},
+		{"invocation generic", "something went wrong", 1, false, FailureInvocation},
+		{"none success", "", 0, false, FailureNone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := classifyFailure(tt.stderr, tt.exitCode)
+			got := classifyFailure(tt.stderr, tt.exitCode, tt.timedOut)
 			if got != tt.want {
-				t.Errorf("classifyFailure(%q, %d) = %q, want %q", tt.stderr, tt.exitCode, got, tt.want)
+				t.Errorf("classifyFailure(%q, %d, %t) = %q, want %q", tt.stderr, tt.exitCode, tt.timedOut, got, tt.want)
 			}
 		})
 	}

@@ -16,6 +16,55 @@ import (
 	"github.com/rickhull/rincon/internal/harness/validate"
 )
 
+func summarizeForError(text string, max int) string {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
+	return s[len(s)-max:]
+}
+
+func harnessArgsContainToken(args []string, token string) bool {
+	needle := "{" + token + "}"
+	for _, arg := range args {
+		if strings.Contains(arg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateCapabilityInputPreflight(entry capabilities.Entry, cfg *cli.Config) error {
+	if entry.Name != "explain_test_failure" {
+		return nil
+	}
+	paths := strings.Split(cfg.Files, ",")
+	if len(paths) < 2 {
+		return cli.FatalBadArg.With("explain_test_failure requires files=test_file,log_file")
+	}
+	logPath := strings.TrimSpace(paths[1])
+	if logPath == "" {
+		return cli.FatalBadArg.With("explain_test_failure requires files=test_file,log_file")
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		return nil
+	}
+	text := strings.ToLower(string(data))
+	signals := []string{"fail", "error", "panic", "traceback", "assert", "--- fail:", "exception"}
+	for _, signal := range signals {
+		if strings.Contains(text, signal) {
+			return nil
+		}
+	}
+	return cli.FatalBadArg.With(
+		fmt.Sprintf("explain_test_failure expects second file to be a failure log: file=%s", logPath),
+	)
+}
+
 // RunDo is the prediction-free entry point. It runs the capability and
 // drops outcome.json without populating Prediction or OutcomeSummary.
 func RunDo(cfg *cli.Config, outWriter io.Writer) error {
@@ -39,6 +88,9 @@ func RunDoCalibrated(cfg *cli.Config, outWriter io.Writer, pred *calibration.Pre
 	if !capabilities.IsExecutable(entry) {
 		return nil, cli.FatalUnsupported.With(
 			fmt.Sprintf("capability=%s is %s and not executable yet", entry.Name, entry.Tier))
+	}
+	if err := validateCapabilityInputPreflight(entry, cfg); err != nil {
+		return nil, err
 	}
 
 	repoPath := cfg.RepoPath
@@ -77,6 +129,14 @@ func RunDoCalibrated(cfg *cli.Config, outWriter io.Writer, pred *calibration.Pre
 		composed += inp.Body
 	}
 
+	route := ResolveRoute(hc, cfg)
+	if harnessArgsContainToken(hc.Args, "provider") && route.Provider == "" {
+		return nil, cli.FatalMissing.With("provider=KEY")
+	}
+	if harnessArgsContainToken(hc.Args, "model") && route.Model == "" {
+		return nil, cli.FatalMissing.With("model=NAME")
+	}
+
 	tokens := CapabilityTokens(entry, hc, cfg)
 
 	res, err := execHarness(hc, composed, repoPath, tokens, input.ResolveTimeout(entry.TimeoutSeconds, hc, cfg.Timeout))
@@ -91,7 +151,6 @@ func RunDoCalibrated(cfg *cli.Config, outWriter io.Writer, pred *calibration.Pre
 		}
 	}
 
-	route := ResolveRoute(hc, cfg)
 	stderrStr := res.Stderr
 	if stderrStr != "" && !strings.HasSuffix(stderrStr, "\n") {
 		stderrStr += "\n"
@@ -126,32 +185,61 @@ func RunDoCalibrated(cfg *cli.Config, outWriter io.Writer, pred *calibration.Pre
 		outcome.OutcomeSummary = buildOutcomeSummary(pred, len(composed), res.StdoutBytes, res.Usage)
 	}
 
+	if res.Status == OutcomeSuccess && strings.TrimSpace(outcome.Summary) == "" {
+		outcome.Status = OutcomeRetryableFailure
+		outcome.FailureClass = FailureInvocation
+		outcomePath, err := WriteOutcome(cfg.OutcomeDir, outcome)
+		if err != nil {
+			return &outcome, err
+		}
+		msg := fmt.Sprintf(
+			"harness %s returned empty output for %s (failure_class=%s, outcome=%s)",
+			hc.Command, entry.Name, outcome.FailureClass, outcomePath,
+		)
+		if stderrStr != "" {
+			msg += "\nstderr tail:\n" + summarizeForError(stderrStr, 1200)
+		}
+		return &outcome, cli.FatalEmptyOutput.With(msg)
+	}
+
 	if res.Status == OutcomeSuccess {
 		if fc := validate.CapabilityOutput(entry, outcome.Summary); fc != "" {
 			outcome.Status = OutcomeRetryableFailure
 			outcome.FailureClass = FailureClass(fc)
-			if err := WriteOutcome(cfg.OutcomeDir, outcome); err != nil {
+			outcomePath, err := WriteOutcome(cfg.OutcomeDir, outcome)
+			if err != nil {
 				return &outcome, err
 			}
+			stdoutTail := summarizeForError(outcome.Summary, 1200)
 			return &outcome, cli.FatalUnavailable.With(
-				fmt.Sprintf("harness %s output failed %s contract", hc.Command, entry.Name))
+				fmt.Sprintf(
+					"harness %s output failed %s contract (failure_class=%s, outcome=%s)\nexpected headers: `Recommendation:` and `Finding count:`\nstdout tail:\n%s",
+					hc.Command, entry.Name, outcome.FailureClass, outcomePath, stdoutTail,
+				))
 		}
 	}
 
 	if res.Status != OutcomeSuccess {
-		if err := WriteOutcome(cfg.OutcomeDir, outcome); err != nil {
+		outcomePath, err := WriteOutcome(cfg.OutcomeDir, outcome)
+		if err != nil {
 			return &outcome, err
 		}
-		msg := fmt.Sprintf("harness %s exited %d (status=%s)", hc.Command, res.ExitCode, res.Status)
+		msg := fmt.Sprintf(
+			"harness %s exited %d (status=%s, failure_class=%s, outcome=%s)",
+			hc.Command, res.ExitCode, res.Status, outcome.FailureClass, outcomePath,
+		)
 		if stderrStr != "" {
-			msg += "\n" + stderrStr
+			msg += "\nstderr tail:\n" + summarizeForError(stderrStr, 1200)
+		}
+		if out := summarizeForError(outcome.Summary, 1200); out != "" {
+			msg += "\nstdout tail:\n" + out
 		}
 		return &outcome, cli.FatalUnavailable.With(msg)
 	}
 	if err := maybeWriteForgeOutput(cfg, repoPath, entry, &outcome, outWriter); err != nil {
 		return &outcome, err
 	}
-	if err := WriteOutcome(cfg.OutcomeDir, outcome); err != nil {
+	if _, err := WriteOutcome(cfg.OutcomeDir, outcome); err != nil {
 		return &outcome, err
 	}
 	return &outcome, nil

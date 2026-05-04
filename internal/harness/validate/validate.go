@@ -18,6 +18,17 @@ const (
 
 // CapabilityOutput validates whether harness output meets the contract.
 func CapabilityOutput(entry capabilities.Entry, summary string) string {
+	if strings.TrimSpace(summary) == "" {
+		return "invocation"
+	}
+	switch entry.Name {
+	case "commit_message":
+		return commitMessageOutput(summary)
+	case "review_diff":
+		return headingsOutput(summary, "## Summary")
+	case "release_notes":
+		return headingsOutput(summary, "## Highlights")
+	}
 	if !entry.StructuredContract {
 		return ""
 	}
@@ -39,6 +50,31 @@ func CapabilityOutput(entry capabilities.Entry, summary string) string {
 			return "invocation"
 		}
 	default:
+		return "invocation"
+	}
+	return ""
+}
+
+func commitMessageOutput(summary string) string {
+	lines := strings.Split(summary, "\n")
+	subject := ""
+	for _, line := range lines {
+		subject = strings.TrimSpace(line)
+		if subject != "" {
+			break
+		}
+	}
+	if subject == "" {
+		return "invocation"
+	}
+	if len(subject) > 72 {
+		return "invocation"
+	}
+	return ""
+}
+
+func headingsOutput(summary string, firstHeading string) string {
+	if !strings.Contains(summary, firstHeading) {
 		return "invocation"
 	}
 	return ""

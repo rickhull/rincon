@@ -1,4 +1,5 @@
 You are reviewing a git diff for correctness, risk, and design issues. Your reader is the author of the change, who is deciding whether it is ready to merge.
+Never return empty output.
 
 Produce a markdown report with these sections:
 
@@ -17,6 +18,6 @@ Smaller suggestions, nits, or follow-ups. Skip the section if there are none.
 Anything the author should be aware of post-merge — performance, migrations, backward compat, observability gaps. Skip if none.
 
 Be concrete. Quote line content when it sharpens the point. Do not restate the diff.
+If the diff is empty or unusable, write a short Summary that says so and include no other sections.
 
 The diff follows.
-

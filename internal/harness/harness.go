@@ -41,6 +41,7 @@ const (
 	FailureNone       FailureClass = ""
 	FailureCapacity   FailureClass = "capacity"
 	FailureQuota      FailureClass = "quota"
+	FailureTimeout    FailureClass = "timeout"
 	FailureInvocation FailureClass = "invocation"
 )
 
@@ -158,7 +159,8 @@ func RunTask(cfg *cli.Config) error {
 		Route:           route,
 	}
 
-	return WriteOutcome(cfg.OutcomeDir, outcome)
+	_, err = WriteOutcome(cfg.OutcomeDir, outcome)
+	return err
 }
 
 // ExecResult bundles the post-exec state used to build an Outcome.
@@ -256,23 +258,28 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 	stdoutStr := stdout.String()
 	stderrStr := stderr.String()
 
-	// Classify against raw stdout before JSONL parsing replaces it with
-	// model output text. Error signals live in the raw stream (429
-	// messages, rate-limit text), not in the extracted response.
-	fc := classifyFailure(stdoutStr, exitCode)
-	if fc == FailureNone && exitCode != 0 && stderrStr != "" {
-		fc = classifyFailure(stderrStr, exitCode)
-	}
-
-	if status == OutcomeSuccess && fc != FailureNone {
-		status = OutcomeRetryableFailure
-	}
-
 	var usage *PiUsage
+	rawStdout := stdoutStr
 	if hc.OutputMode == "pi_json" && stdoutStr != "" {
 		parsed := parsePiJSONL(stdoutStr)
 		usage = &parsed.Usage
 		stdoutStr = parsed.Text
+	}
+
+	// For successful pi_json runs, classify on parsed assistant text to avoid
+	// false positives from raw event metadata. For failures/timeouts, keep raw
+	// transcript classification so transport/provider errors are detected.
+	classifyInput := stdoutStr
+	if hc.OutputMode == "pi_json" && exitCode != 0 {
+		classifyInput = rawStdout
+	}
+	fc := classifyFailure(classifyInput, exitCode, timedOut)
+	if fc == FailureNone && exitCode != 0 && stderrStr != "" {
+		fc = classifyFailure(stderrStr, exitCode, timedOut)
+	}
+
+	if status == OutcomeSuccess && fc != FailureNone {
+		status = OutcomeRetryableFailure
 	}
 
 	return &ExecResult{
@@ -289,7 +296,10 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 	}, nil
 }
 
-func classifyFailure(transcript string, exitCode int) FailureClass {
+func classifyFailure(transcript string, exitCode int, timedOut bool) FailureClass {
+	if timedOut {
+		return FailureTimeout
+	}
 	lower := strings.ToLower(transcript)
 	if strings.Contains(lower, "daily limit") ||
 		strings.Contains(lower, "monthly limit") ||
@@ -304,7 +314,6 @@ func classifyFailure(transcript string, exitCode int) FailureClass {
 		strings.Contains(lower, "rate_limit_exceeded") ||
 		strings.Contains(lower, "too many requests") ||
 		strings.Contains(lower, "429") ||
-		strings.Contains(lower, "capacity") ||
 		strings.Contains(lower, "overloaded") ||
 		strings.Contains(lower, "temporarily unavailable") ||
 		strings.Contains(lower, "temporary failure in name resolution") {
@@ -318,20 +327,23 @@ func classifyFailure(transcript string, exitCode int) FailureClass {
 
 // WriteOutcome serializes outcome to <dir>/outcome-<ts>.json, creating dir
 // if needed. dir defaults to .rincon/outcomes when empty.
-func WriteOutcome(dir string, outcome Outcome) error {
+func WriteOutcome(dir string, outcome Outcome) (string, error) {
 	if dir == "" {
 		dir = ".rincon/outcomes"
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+		return "", err
 	}
 	timestamp := time.Now().Format("20060102-150405")
 	path := filepath.Join(dir, fmt.Sprintf("outcome-%s.json", timestamp))
 	data, err := json.MarshalIndent(outcome, "", "  ")
 	if err != nil {
-		return fmt.Errorf("marshal outcome: %w", err)
+		return "", fmt.Errorf("marshal outcome: %w", err)
 	}
-	return os.WriteFile(path, data, 0644)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func substitute(s string, vars map[string]string) string {

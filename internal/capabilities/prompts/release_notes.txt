@@ -1,4 +1,5 @@
 Write release notes for the diff below. The reader is a user of the project, not a contributor — they care about behavior changes, not refactors.
+Never return empty output.
 
 Format as markdown with these sections, in order. Skip any section that would be empty.
 
@@ -24,6 +25,6 @@ Rules:
 - User-facing voice. "You can now ..." not "We added ...".
 - Do not list every commit. Group related changes.
 - If the diff is internal-only, say so in Highlights and stop.
+- If the diff is empty or unusable, write `## Highlights` with one sentence stating no release notes can be generated from an empty diff, then stop.
 
 The diff follows.
-

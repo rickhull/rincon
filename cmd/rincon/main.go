@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -153,6 +154,27 @@ func getAdapter(cfg *cli.Config) adapter.Adapter {
 
 func fail(err error) int {
 	fmt.Fprintln(os.Stderr, err)
+	var fatalErr *cli.FatalError
+	if errors.As(err, &fatalErr) {
+		switch fatalErr.Code {
+		case cli.FatalBadArg:
+			return 2
+		case cli.FatalMissing:
+			return 3
+		case cli.FatalNotFound:
+			return 4
+		case cli.FatalUnsupported:
+			return 5
+		case cli.FatalUnavailable:
+			return 6
+		case cli.FatalBadResponse:
+			return 7
+		case cli.FatalEmptyOutput:
+			return 8
+		default:
+			return 1
+		}
+	}
 	return 1
 }
 

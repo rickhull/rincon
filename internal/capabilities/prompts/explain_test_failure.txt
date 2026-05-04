@@ -16,5 +16,10 @@ Concrete next steps. If the fix is in the test, say so. If the fix is in the cod
 Rules:
 - Do not invent stack frames or behavior that is not in the inputs.
 - Distinguish "the code is wrong" from "the test is wrong" from "the environment is wrong" — they need different fixes.
+- Do not ask follow-up questions.
+- If the second file is not a failure log, still produce the report:
+  - `What failed`: say the failure log is missing/invalid.
+  - `Why it failed`: explain that diagnosis is blocked by missing test output.
+  - `How to fix`: state exactly what log content is required.
 
 The file paths follow.

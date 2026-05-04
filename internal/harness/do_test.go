@@ -121,6 +121,84 @@ func TestRunDoScanRepoUsesPromptOnlyInput(t *testing.T) {
 	}
 }
 
+func TestRunDoEmptyOutputIsFailure(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-empty")
+	body := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rc := &config.RinconConfig{
+		Harness: map[string]*config.HarnessConfig{
+			"empty": {Command: script, Args: []string{}},
+		},
+	}
+	if err := config.Write(filepath.Join(dir, ".rincon.toml"), rc); err != nil {
+		t.Fatal(err)
+	}
+	inputFile := filepath.Join(dir, "doc.md")
+	if err := writeFile(inputFile, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &cli.Config{
+		Capability: "summarize_file",
+		File:       inputFile,
+		Harness:    "empty",
+		RepoPath:   dir,
+		OutcomeDir: filepath.Join(dir, "outcomes"),
+	}
+	err := RunDo(cfg, nil)
+	if err == nil {
+		t.Fatal("expected failure on empty output")
+	}
+	fe, ok := err.(*cli.FatalError)
+	if !ok || fe.Code != cli.FatalEmptyOutput {
+		t.Fatalf("err=%v, want FatalEmptyOutput", err)
+	}
+	if !strings.Contains(fe.Message, "returned empty output") {
+		t.Fatalf("message=%q, want empty output detail", fe.Message)
+	}
+}
+
+func TestRunDoExplainTestFailureRejectsNonLogSecondFile(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-harness")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' 'ok'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rc := &config.RinconConfig{
+		Harness: map[string]*config.HarnessConfig{
+			"test": {Command: script, Args: []string{}},
+		},
+	}
+	if err := config.Write(filepath.Join(dir, ".rincon.toml"), rc); err != nil {
+		t.Fatal(err)
+	}
+	testFile := filepath.Join(dir, "x_test.go")
+	if err := writeFile(testFile, "package x\n"); err != nil {
+		t.Fatal(err)
+	}
+	notLog := filepath.Join(dir, "README.md")
+	if err := writeFile(notLog, "This is documentation only.\n"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &cli.Config{
+		Capability: "explain_test_failure",
+		Files:      testFile + "," + notLog,
+		Harness:    "test",
+		RepoPath:   dir,
+		OutcomeDir: filepath.Join(dir, "outcomes"),
+	}
+	err := RunDo(cfg, nil)
+	if err == nil {
+		t.Fatal("expected bad-arg error for non-log second file")
+	}
+	fe, ok := err.(*cli.FatalError)
+	if !ok || fe.Code != cli.FatalBadArg {
+		t.Fatalf("err=%v, want FatalBadArg", err)
+	}
+}
+
 func TestResolveExecTimeoutPrecedence(t *testing.T) {
 	hc := &config.HarnessConfig{TimeoutSeconds: 30}
 	if got := input.ResolveTimeout(5, hc, 10); got != 5 {
@@ -558,6 +636,33 @@ func TestValidateCapabilityOutput(t *testing.T) {
 	multi := "Recommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/A.md | section | stale command | update it |\n\nRecommendation: create_issue\nFinding count: 1\n\n| file | area | finding | recommended follow-up |\n|---|---|---|---|\n| docs/B.md | section | stale command | update it |\n"
 	if got := validate.CapabilityOutput(scanRepo, multi); got != "invocation" {
 		t.Fatalf("multi-response scan_repo output failure_class=%q, want %q", got, "invocation")
+	}
+
+	commitMessage, _ := capabilities.FindEntry("commit_message")
+	if got := validate.CapabilityOutput(commitMessage, ""); got != "invocation" {
+		t.Fatalf("empty commit_message output failure_class=%q, want %q", got, "invocation")
+	}
+	if got := validate.CapabilityOutput(commitMessage, strings.Repeat("x", 73)); got != "invocation" {
+		t.Fatalf("long subject commit_message failure_class=%q, want %q", got, "invocation")
+	}
+	if got := validate.CapabilityOutput(commitMessage, "fix token parsing"); got != "" {
+		t.Fatalf("valid commit_message output failure_class=%q", got)
+	}
+
+	reviewDiff, _ := capabilities.FindEntry("review_diff")
+	if got := validate.CapabilityOutput(reviewDiff, "Some text only"); got != "invocation" {
+		t.Fatalf("review_diff missing heading failure_class=%q, want %q", got, "invocation")
+	}
+	if got := validate.CapabilityOutput(reviewDiff, "## Summary\nLooks good."); got != "" {
+		t.Fatalf("valid review_diff output failure_class=%q", got)
+	}
+
+	releaseNotes, _ := capabilities.FindEntry("release_notes")
+	if got := validate.CapabilityOutput(releaseNotes, "no sections"); got != "invocation" {
+		t.Fatalf("release_notes missing heading failure_class=%q, want %q", got, "invocation")
+	}
+	if got := validate.CapabilityOutput(releaseNotes, "## Highlights\nInternal-only changes."); got != "" {
+		t.Fatalf("valid release_notes output failure_class=%q", got)
 	}
 }
 

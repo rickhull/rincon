@@ -1,4 +1,5 @@
 Suggest a single commit message for the diff below. Output only the message — no preamble, no explanation, no markdown fences.
+Never return empty output.
 
 Format:
 
@@ -13,6 +14,7 @@ Rules:
 - No trailing period on the subject.
 - Body is optional. Include it only when the change has motivation or context that the diff alone does not show. Skip it for trivial changes.
 - Do not invent rationale you cannot see in the diff.
+- If the diff is empty or unusable, output exactly:
+  `Unable to generate commit message: diff is empty or unavailable.`
 
 The diff follows.
-
