@@ -255,53 +255,22 @@ func applyConfigDefaults(cfg *cli.Config, rc *config.RinconConfig, root string) 
 		}
 	}
 
-	if rc.Agent != nil {
-		if cfg.Harness == "" && rc.Agent.Harness != "" {
-			cfg.Harness = rc.Agent.Harness
+	if rc.Issues != nil {
+		if cfg.QueueSelector == "" && rc.Issues.Selector != "" {
+			cfg.QueueSelector = rc.Issues.Selector
 		}
-		if cfg.Provider == "" && rc.Agent.Provider != "" {
-			cfg.Provider = rc.Agent.Provider
+		if cfg.Label == defaults.Label && rc.Issues.Label != "" {
+			cfg.Label = rc.Issues.Label
 		}
-		if cfg.Model == "" && rc.Agent.Model != "" {
-			cfg.Model = rc.Agent.Model
-		}
-		if cfg.Mode == defaults.Mode && rc.Agent.Mode != "" {
-			mode, err := cli.ParseRunMode(rc.Agent.Mode)
-			if err != nil {
-				return err
-			}
-			cfg.Mode = mode
-		}
-		if cfg.OutcomeDir == defaults.OutcomeDir && rc.Agent.OutcomeDir != "" {
-			cfg.OutcomeDir = projectPath(root, rc.Agent.OutcomeDir)
-		}
-		if cfg.Timeout == defaults.Timeout && rc.Agent.TimeoutSeconds > 0 {
-			cfg.Timeout = rc.Agent.TimeoutSeconds
-		}
-	}
-
-	if rc.Queue != nil {
-		if cfg.QueueSelector == "" && rc.Queue.Selector != "" {
-			cfg.QueueSelector = rc.Queue.Selector
-		}
-		if cfg.Label == defaults.Label && rc.Queue.Label != "" {
-			cfg.Label = rc.Queue.Label
-		}
-		if cfg.State == defaults.State && rc.Queue.State != "" {
-			state, err := cli.ParseStateKind(rc.Queue.State)
+		if cfg.State == defaults.State && rc.Issues.State != "" {
+			state, err := cli.ParseStateKind(rc.Issues.State)
 			if err != nil {
 				return err
 			}
 			cfg.State = state
 		}
-		if cfg.Limit == defaults.Limit && rc.Queue.Limit > 0 {
-			cfg.Limit = rc.Queue.Limit
-		}
-	}
-
-	if rc.State != nil {
-		if cfg.OutcomeDir == defaults.OutcomeDir && rc.State.OutcomeDir != "" {
-			cfg.OutcomeDir = projectPath(root, rc.State.OutcomeDir)
+		if cfg.Limit == defaults.Limit && rc.Issues.Limit > 0 {
+			cfg.Limit = rc.Issues.Limit
 		}
 	}
 	return nil
@@ -625,19 +594,11 @@ func initialConfigTOML(forgeCfg *config.ForgeConfig) string {
 		fmt.Fprintf(&b, "forge = %q\n", forgeCfg.Forge)
 		fmt.Fprintf(&b, "repo = %q\n\n", forgeCfg.Repo)
 	}
-	b.WriteString(`[agent]
-instructions = "RINCON.md"
-outcome_dir = ".rincon/outcomes"
-
-[queue]
+	b.WriteString(`[issues]
 selector = "oldest-labeled"
 state = "open"
 limit = 20
 label = "rincon"
-
-[state]
-dir = ".rincon"
-outcome_dir = ".rincon/outcomes"
 `)
 	return b.String()
 }

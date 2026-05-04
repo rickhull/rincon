@@ -34,19 +34,8 @@ type HarnessConfig struct {
 	OutputMode     string   `toml:"output_mode,omitempty"`
 }
 
-// AgentConfig holds repo-local defaults for harness execution.
-type AgentConfig struct {
-	Harness        string `toml:"harness,omitempty"`
-	Provider       string `toml:"provider,omitempty"`
-	Model          string `toml:"model,omitempty"`
-	Mode           string `toml:"mode,omitempty"`
-	Instructions   string `toml:"instructions,omitempty"`
-	OutcomeDir     string `toml:"outcome_dir,omitempty"`
-	TimeoutSeconds int    `toml:"timeout_seconds,omitempty"`
-}
-
-// QueueConfig holds repo-local defaults for selecting forge/local work.
-type QueueConfig struct {
+// IssuesConfig holds repo-local defaults for selecting issue work items.
+type IssuesConfig struct {
 	Selector string `toml:"selector,omitempty"`
 	State    string `toml:"state,omitempty"`
 	Limit    int    `toml:"limit,omitempty"`
@@ -61,22 +50,14 @@ type GuardrailsConfig struct {
 	BlockedPaths         []string `toml:"blocked_paths,omitempty"`
 }
 
-// StateConfig holds repo-local generated state/output paths.
-type StateConfig struct {
-	Dir        string `toml:"dir,omitempty"`
-	OutcomeDir string `toml:"outcome_dir,omitempty"`
-}
-
 // RinconConfig is the top-level structure of .rincon.toml.
 //
 // Harness is keyed by harness name (e.g. "claude", "llm"). A name present
 // here replaces the corresponding embedded default wholesale.
 type RinconConfig struct {
 	Forge      *ForgeConfig              `toml:"forge,omitempty"`
-	Agent      *AgentConfig              `toml:"agent,omitempty"`
-	Queue      *QueueConfig              `toml:"queue,omitempty"`
+	Issues     *IssuesConfig             `toml:"issues,omitempty"`
 	Guardrails *GuardrailsConfig         `toml:"guardrails,omitempty"`
-	State      *StateConfig              `toml:"state,omitempty"`
 	Harness    map[string]*HarnessConfig `toml:"harness,omitempty"`
 }
 
