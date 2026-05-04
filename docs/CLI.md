@@ -15,7 +15,7 @@ Actions that read local state and require no arguments.
 | `diagnostics` | `runDiagnostics` | Print environment: paths, config, tools, forges |
 | `capabilities` | `runCapabilities` | List capabilities and resolved harness availability |
 | `forge` | `runForge` | List known forges, or detail for a single forge with `forge=KEY` |
-| `init` | `runInit` | Create missing repo-local `.rincon.toml`, `.rincon/outcomes/`, and `RINCON.md` |
+| `init` | `runInit` | Create missing repo-local `.rincon.toml` and `RINCON.md`; ensure XDG outcome dir |
 
 ### Forge Management
 
@@ -128,7 +128,7 @@ A subset; see `cli.Usage()` (`internal/cli/cli.go`) for the full list.
 | `level=NAME` | Reachability level: `network`, `auth`, `key`, or `model` | `network` |
 | `work_item_id=ID` | Optional work item identifier | — |
 | `repo_path=PATH` | Local repo path | current directory |
-| `outcome_dir=PATH` | Outcome JSON output directory | `.rincon/outcomes` |
+| `outcome_dir=PATH` | Outcome JSON output directory | `XDG_DATA_HOME/rincon/projects/<hash>/outcomes` |
 | `selector=NAME` | Queue selector for `tick`; currently `oldest-labeled` | `oldest-labeled` |
 | `name=CAPABILITY` | Capability for `do` | — |
 | `file=PATH` | Input file for `input=file` capabilities | — |
@@ -153,10 +153,7 @@ Most actions now discover the target project before dispatch:
 Supported repo-local sections are:
 
 - `[forge]`: `forge`, `repo`, `hostname`, `cli`, `label`
-- `[agent]`: `harness`, `provider`, `model`, `mode`, `outcome_dir`,
-  `timeout_seconds`, `instructions`
-- `[queue]`: `selector`, `state`, `limit`, `label`
-- `[state]`: `dir`, `outcome_dir`
+- `[issues]`: `selector`, `state`, `limit`, `label`
 - `[guardrails]`: `require_clean_worktree`, `allow_push`,
   `allowed_paths`, `blocked_paths`
 
@@ -165,20 +162,22 @@ remaining fields are parsed so the repo control-plane schema can grow without
 breaking existing config files.
 
 `rincon init` bootstraps the repo-local control plane. It creates missing
-files/directories and reports existing ones without overwriting:
+files and reports existing ones without overwriting:
 
 - `.rincon.toml`
-- `.rincon/outcomes/`
 - `RINCON.md`
 
-`rincon tick dry_run=1` uses repo-local queue defaults to select one work
+It also ensures the default XDG outcomes directory exists:
+`${XDG_DATA_HOME:-$HOME/.local/share}/rincon/projects/<hash>/outcomes`.
+
+`rincon tick dry_run=1` uses repo-local issue defaults to select one work
 item without running an agent. The first implemented selector is
 `oldest-labeled`, which selects the oldest open forge issue with the
 configured label and maps it to `triage_issue`.
 
-`rincon tick` takes a per-repo lock under `.rincon/`, runs the selected
+`rincon tick` takes a per-project lock under XDG data, runs the selected
 `triage_issue`, posts the configured comment output, writes normal
-`outcome.json`, and records the last tick in `.rincon/state.json`.
+`outcome.json`, and records the last tick in the XDG state file.
 
 ## Implementation Notes
 
@@ -187,5 +186,5 @@ configured label and maps it to `triage_issue`.
 - `run check` is a two-word action normalized to `run_check` in `main.go:63-66`.
 - Forge defaults are resolved only for actions listed in `shouldResolveForgeDefaults`
   (`main.go:99-108`): artifact operations, verification, and `list_repos`.
-- `do` uses repo-local config for `repo_path`, harness/provider/model defaults,
-  outcome directory, and forge fields needed by forge output channels.
+- `do` uses repo-local config for `repo_path`, outcome directory, and forge
+  fields needed by forge output channels.

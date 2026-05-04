@@ -222,7 +222,8 @@ rincon do name=triage_issue id=17
 8. **Exec.** Capability-derived tokens are computed and substituted in
    args. Hard timeout enforced.
 9. **Outcome.** Stdout printed to the user; `outcome.json` written
-   under `cfg.OutcomeDir` (default `.rincon/outcomes`) with
+   under `cfg.OutcomeDir` (default
+   `${XDG_DATA_HOME:-$HOME/.local/share}/rincon/projects/<hash>/outcomes`) with
    capability metadata plus `input_kind`, `input_ref`, and `input_hash`.
 10. **Forge write (issue-only, when declared).** Successful Tier A
    capabilities that declare `output=issue` resolve forge config from

@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/rickhull/rincon/internal/cli"
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 const (
-	DirName  = ".rincon"
+	DirName  = "state"
 	FileName = "state.json"
 	LockName = "run.lock"
 )
@@ -94,8 +95,8 @@ func ensureDir(root string) (string, error) {
 			return "", err
 		}
 	}
-	dir := filepath.Join(root, DirName)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	dir := filepath.Join(paths.ProjectDataDir(root), DirName)
+	if err := paths.EnsureDir(dir, 0755); err != nil {
 		return "", err
 	}
 	return dir, nil

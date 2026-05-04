@@ -56,7 +56,6 @@ existing ones:
 
 ```text
 .rincon.toml
-.rincon/outcomes/
 RINCON.md
 ```
 
@@ -113,7 +112,7 @@ tick: selected work item
 
 Without `dry_run=1`, `tick` takes the repo lock, runs the selected
 `triage_issue`, posts its comment output, writes an outcome, and records
-`.rincon/state.json`.
+state under the project XDG data directory.
 
 ### What tools are available
 
@@ -416,7 +415,7 @@ pass. All sections should show `ok: true` before proceeding to Phase 4.
 `rincon do` is the headline action. It looks up a capability by name,
 picks the highest-priority available harness, prepares the declared
 input, invokes the harness, prints output, and writes an outcome record
-under `.rincon/outcomes/`.
+under `${XDG_DATA_HOME:-$HOME/.local/share}/rincon/projects/<hash>/outcomes`.
 
 ### Recommended first run: spelling_grammar
 

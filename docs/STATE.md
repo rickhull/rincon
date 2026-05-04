@@ -1,17 +1,21 @@
 # State And Locks
 
-Rincon writes generated runtime state under `.rincon/` in the target repo.
+Rincon writes generated runtime state under the project-scoped XDG data
+directory:
+
+`${XDG_DATA_HOME:-$HOME/.local/share}/rincon/projects/<hash>/`
 
 ## Run Lock
 
-`rincon tick` creates `.rincon/run.lock` with the current PID and creation
-time. If the lock already exists, tick exits with `FATAL_ERROR_UNAVAILABLE`.
-The lock is advisory and is removed when the tick process exits normally.
+`rincon tick` creates `state/run.lock` with the current PID and creation time
+under the project data directory. If the lock already exists, tick exits with
+`FATAL_ERROR_UNAVAILABLE`. The lock is advisory and is removed when the tick
+process exits normally.
 
 ## State File
 
-`rincon tick` records the last tick in `.rincon/state.json` using an atomic
-temp-file-and-rename write.
+`rincon tick` records the last tick in `state/state.json` (under project data)
+using an atomic temp-file-and-rename write.
 
 Current shape:
 
@@ -36,7 +40,7 @@ rate-limit, and next-run metadata.
 ## Calibration File
 
 `rincon tick` accumulates per-bucket token observations in
-`.rincon/calibration.json`. Each bucket is keyed by
+`calibration.json` (under project data). Each bucket is keyed by
 `capability|harness|input_kind|scope_band` and holds a rolling window of
 the last 50 observed token totals plus a `last_updated` timestamp.
 

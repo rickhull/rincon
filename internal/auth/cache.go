@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 // TokenCachePath returns the path to the token cache file.
@@ -15,12 +17,7 @@ func TokenCachePath() string {
 	if p := os.Getenv("RINCON_TOKEN_FILE"); p != "" {
 		return p
 	}
-	homeDir, _ := os.UserHomeDir()
-	xdgHome := os.Getenv("XDG_CONFIG_HOME")
-	if xdgHome == "" {
-		xdgHome = filepath.Join(homeDir, ".config")
-	}
-	return filepath.Join(xdgHome, "rincon", "token")
+	return filepath.Join(paths.ConfigDir(), "token")
 }
 
 // ReadCachedToken reads a cached token if present and not expiring within 60s.
@@ -55,8 +52,7 @@ func ReadCachedToken() (string, error) {
 // WriteCachedToken atomically writes a token and its expiry epoch to the cache file.
 func WriteCachedToken(token string, expEpoch int64) error {
 	f := TokenCachePath()
-	dir := filepath.Dir(f)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := paths.EnsureParent(f, 0o700); err != nil {
 		return err
 	}
 

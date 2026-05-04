@@ -79,7 +79,7 @@ func DefaultConfig() Config {
 		Model:             "",
 		Mode:              ModeDev,
 		Timeout:           900,
-		OutcomeDir:        ".rincon/outcomes",
+		OutcomeDir:        "",
 		ReachabilityLevel: "network",
 	}
 }
@@ -175,7 +175,7 @@ actions:
     level=NAME          reachability level: network, auth, model (default: network)
     work_item_id=ID     optional work item identifier
     repo_path=PATH      local repo path   (default: current directory)
-    outcome_dir=PATH    outcome output directory (default: .rincon/outcomes)
+    outcome_dir=PATH    outcome output directory (default: XDG_DATA_HOME/rincon/projects/<hash>/outcomes)
     selector=NAME       queue selector for tick (default: oldest-labeled)
     value=TEXT          token or secret value
     harness=NAME        harness to use (claude, codex, gemini, pi)

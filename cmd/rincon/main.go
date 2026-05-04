@@ -19,6 +19,7 @@ import (
 	"github.com/rickhull/rincon/internal/diagnostics"
 	"github.com/rickhull/rincon/internal/forge"
 	"github.com/rickhull/rincon/internal/harness"
+	"github.com/rickhull/rincon/internal/paths"
 	"github.com/rickhull/rincon/internal/project"
 	"github.com/rickhull/rincon/internal/provider"
 	"github.com/rickhull/rincon/internal/queue"
@@ -536,9 +537,8 @@ func runInit(_ *cli.Config, _ *json.Encoder) int {
 		fmt.Fprintf(os.Stdout, "created %s\n", cfgPath)
 	}
 
-	rinconDir := filepath.Join(root, ".rincon")
-	outcomesDir := filepath.Join(rinconDir, "outcomes")
-	if err := os.MkdirAll(outcomesDir, 0755); err != nil {
+	outcomesDir := paths.ProjectOutcomeDir(root)
+	if err := paths.EnsureDir(outcomesDir, 0755); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(os.Stdout, "ensured %s\n", outcomesDir)
@@ -970,7 +970,7 @@ func runTick(cfg *cli.Config, _ *json.Encoder) int {
 	runCfg.ID = item.ID
 	runCfg.WorkItemID = item.Source + ":" + item.ID
 	if runCfg.OutcomeDir == "" {
-		runCfg.OutcomeDir = filepath.Join(runCfg.ProjectRoot, ".rincon", "outcomes")
+		runCfg.OutcomeDir = paths.ProjectOutcomeDir(runCfg.ProjectRoot)
 	}
 	fmt.Fprintf(os.Stdout, "tick: running %s for %s #%s\n", runCfg.Capability, runCfg.Artifact, runCfg.ID)
 	pred := buildTickPrediction(&runCfg)

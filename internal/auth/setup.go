@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rickhull/rincon/internal/cli"
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 //go:embed example.config
@@ -18,12 +19,7 @@ var exampleConfig string
 
 // configDir returns the rincon configuration directory.
 func configDir() string {
-	homeDir, _ := os.UserHomeDir()
-	xdgHome := os.Getenv("XDG_CONFIG_HOME")
-	if xdgHome == "" {
-		xdgHome = filepath.Join(homeDir, ".config")
-	}
-	return filepath.Join(xdgHome, "rincon")
+	return paths.ConfigDir()
 }
 
 // configFilePath returns the path to the rincon config file.
@@ -83,8 +79,7 @@ func readKeyFromFile(path, key string) string {
 // If the file exists, it replaces any existing line starting with KEY=.
 func accum(key, value string) error {
 	cfgPath := configFilePath()
-	cfgDir := filepath.Dir(cfgPath)
-	if err := os.MkdirAll(cfgDir, 0700); err != nil {
+	if err := paths.EnsureParent(cfgPath, 0o700); err != nil {
 		return err
 	}
 

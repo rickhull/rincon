@@ -17,6 +17,7 @@ import (
 	"github.com/rickhull/rincon/internal/cli"
 	"github.com/rickhull/rincon/internal/config"
 	"github.com/rickhull/rincon/internal/harness/input"
+	"github.com/rickhull/rincon/internal/paths"
 	"github.com/rickhull/rincon/internal/probe"
 	"github.com/rickhull/rincon/internal/route"
 )
@@ -353,12 +354,12 @@ func classifyFailure(transcript string, exitCode int, timedOut bool) FailureClas
 }
 
 // WriteOutcome serializes outcome to <dir>/outcome-<ts>.json, creating dir
-// if needed. dir defaults to .rincon/outcomes when empty.
+// if needed. dir defaults to the project XDG outcomes directory when empty.
 func WriteOutcome(dir string, outcome Outcome) (string, error) {
 	if dir == "" {
-		dir = ".rincon/outcomes"
+		dir = paths.ProjectOutcomeDir("")
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := paths.EnsureDir(dir, 0755); err != nil {
 		return "", err
 	}
 	timestamp := time.Now().Format("20060102-150405")

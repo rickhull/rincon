@@ -109,7 +109,7 @@ outcome.
 ## Outcome shape
 
 Every run emits JSON to the outcome directory (default
-`.rincon/outcomes/`):
+`${XDG_DATA_HOME:-$HOME/.local/share}/rincon/projects/<hash>/outcomes`):
 
 ```json
 {

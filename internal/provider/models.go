@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 const (
@@ -47,13 +49,7 @@ type ModelCache struct {
 
 // CacheDir returns the XDG cache directory for rincon model lists.
 func CacheDir() string {
-	base := os.Getenv("XDG_CACHE_HOME")
-	if base == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			base = filepath.Join(home, ".cache")
-		}
-	}
-	return filepath.Join(base, "rincon", "models")
+	return filepath.Join(paths.CacheDir(), "models")
 }
 
 func cachePath(key string) string {
@@ -479,7 +475,7 @@ func parsePriceUSDPerMTok(s string) float64 {
 }
 
 func writeCache(key string, cache *ModelCache) error {
-	if err := os.MkdirAll(CacheDir(), 0o755); err != nil {
+	if err := paths.EnsureDir(CacheDir(), 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(cache, "", "  ")

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 const (
@@ -68,10 +70,10 @@ const (
 	MeasurementMissing   = "missing"
 )
 
-// LoadStore reads .rincon/calibration.json under root, returning an
+// LoadStore reads calibration.json under the project XDG data root, returning an
 // empty Store if no file exists yet.
 func LoadStore(root string) (*Store, error) {
-	path := filepath.Join(root, ".rincon", FileName)
+	path := filepath.Join(paths.ProjectDataDir(root), FileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -89,10 +91,10 @@ func LoadStore(root string) (*Store, error) {
 	return &s, nil
 }
 
-// Save writes the store atomically to .rincon/calibration.json under root.
+// Save writes the store atomically to calibration.json under the project XDG data root.
 func (s *Store) Save(root string) error {
-	dir := filepath.Join(root, ".rincon")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := paths.ProjectDataDir(root)
+	if err := paths.EnsureDir(dir, 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(s, "", "  ")

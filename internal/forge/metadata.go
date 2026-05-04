@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rickhull/rincon/internal/cli"
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 //go:embed forges.config
@@ -136,12 +137,7 @@ func enabledConfigPath() string {
 	if p := os.Getenv("RINCON_CONFIG"); p != "" {
 		return p
 	}
-	homeDir, _ := os.UserHomeDir()
-	xdgHome := os.Getenv("XDG_CONFIG_HOME")
-	if xdgHome == "" {
-		xdgHome = filepath.Join(homeDir, ".config")
-	}
-	return filepath.Join(xdgHome, "rincon", "rincon.config")
+	return filepath.Join(paths.ConfigDir(), "rincon.config")
 }
 
 func Enabled() ([]string, error) {

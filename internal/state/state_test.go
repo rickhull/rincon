@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rickhull/rincon/internal/paths"
 )
 
 func TestTryLock(t *testing.T) {
@@ -13,14 +15,15 @@ func TestTryLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, DirName, LockName)); err != nil {
+	stateDir := filepath.Join(paths.ProjectDataDir(dir), DirName)
+	if _, err := os.Stat(filepath.Join(stateDir, LockName)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := TryLock(dir); err == nil {
 		t.Fatal("expected second lock attempt to fail")
 	}
 	unlock()
-	if _, err := os.Stat(filepath.Join(dir, DirName, LockName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(stateDir, LockName)); !os.IsNotExist(err) {
 		t.Fatalf("lock still exists or unexpected stat err: %v", err)
 	}
 }
@@ -36,7 +39,7 @@ func TestRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, DirName, FileName))
+	data, err := os.ReadFile(filepath.Join(paths.ProjectDataDir(dir), DirName, FileName))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -37,8 +37,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Timeout != 900 {
 		t.Errorf("Timeout = %d, want 900", cfg.Timeout)
 	}
-	if cfg.OutcomeDir != ".rincon/outcomes" {
-		t.Errorf("OutcomeDir = %q, want .rincon/outcomes", cfg.OutcomeDir)
+	if cfg.OutcomeDir != "" {
+		t.Errorf("OutcomeDir = %q, want empty (resolved at write-time)", cfg.OutcomeDir)
 	}
 	if cfg.ReachabilityLevel != "network" {
 		t.Errorf("ReachabilityLevel = %q, want network", cfg.ReachabilityLevel)

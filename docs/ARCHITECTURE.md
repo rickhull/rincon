@@ -119,7 +119,7 @@ internal/queue/
                      labeled forge issue to triage_issue
 
 internal/state/
-  state.go           per-repo run lock and .rincon/state.json atomic writes
+  state.go           project-scoped run lock and XDG data state writes
 
 internal/provider/
   catalog.go         Model, Provider, LLMHints types; Lookup, All, ResolveKey, LookupModel
@@ -145,8 +145,8 @@ internal/harness/
   prompts/           legacy `rincon run` task prompts (preamble + body)
 
 internal/config/
-  config.go          .rincon.toml loading and writing (forge, agent, queue,
-                     state, guardrails, HarnessConfig map keyed by name)
+  config.go          .rincon.toml loading and writing (forge, issues,
+                     guardrails, HarnessConfig map keyed by name)
 
 internal/project/
   project.go         target repo discovery: walk upward for .rincon.toml,

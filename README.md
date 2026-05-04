@@ -157,8 +157,19 @@ rincon diagnostics
 
 ## Deployment Model
 
-The default deployment target is user-level systemd with configuration and
-credentials under `${XDG_CONFIG_HOME:-$HOME/.config}/rincon`.
+Rincon currently targets POSIX-oriented systems. The default deployment model
+is user-level systemd with XDG-based paths:
+
+- config/credentials under `${XDG_CONFIG_HOME:-$HOME/.config}/rincon`
+- runtime data/state under `${XDG_DATA_HOME:-$HOME/.local/share}/rincon`
+- cache under `${XDG_CACHE_HOME:-$HOME/.cache}/rincon`
+
+The architecture is intentionally loosely coupled: scheduler/runtime path
+resolution and execution are separated so non-systemd and non-XDG adapters can
+be added later without rewriting core behavior.
+
+Direct support for non-systemd and non-XDG systems is planned, but not the
+current primary target. Windows support is out of scope for now.
 
 Install wrappers with:
 
