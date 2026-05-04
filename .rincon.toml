@@ -1,4 +1,123 @@
 [forge]
-  forge = "github"
-  repo = "rickhull/rincon"
-  label = "rincon"
+forge = "github"
+repo = "rickhull/rincon"
+label = "rincon"
+
+[rincon-md]
+enabled = false
+model = "mistral-large-free"
+
+[doc-vs-code]
+enabled = true
+model = "gemma-31b-free"
+
+[triage-issue]
+enabled = true
+model = "mistral-medium-free"
+
+[quick-review]
+enabled = true
+model = "gemini-default"
+
+# Model aliases (harness-specific)
+
+[mistral-large-free]
+harness = "pi"
+provider = "mistral"
+model = "mistral-large-latest"
+thinking = "high"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[mistral-medium-free]
+harness = "pi"
+provider = "mistral"
+model = "mistral-medium-latest"
+thinking = "medium"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[mistral-small-free]
+harness = "pi"
+provider = "mistral"
+model = "mistral-small-latest"
+thinking = "low"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[mistral-codestral-free]
+harness = "pi"
+provider = "mistral"
+model = "codestral-latest"
+thinking = "off"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[gemma-31b-free]
+harness = "pi"
+provider = "google"
+model = "gemma-4-31b-it"
+thinking = "medium"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[gemma-26b-free]
+harness = "pi"
+provider = "google"
+model = "gemma-4-26b-a4b-it"
+thinking = "medium"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+
+[groq-compound-free]
+harness = "pi"
+provider = "groq"
+model = "groq/compound"
+thinking = "off"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+# Some groq models reject reasoning controls; default to thinking off.
+
+[groq-compound-mini-free]
+harness = "pi"
+provider = "groq"
+model = "groq/compound-mini"
+thinking = "off"
+no-skills = true
+no-extensions = true
+no-context-files = true
+print = true
+no-session = true
+mode = "json"
+# Some groq models reject reasoning controls; default to thinking off.
+
+[gemini-default]
+harness = "gemini"

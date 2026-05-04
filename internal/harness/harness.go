@@ -260,9 +260,13 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 
 	var usage *PiUsage
 	rawStdout := stdoutStr
+	var piStopReason string
+	var piErrorMessage string
 	if hc.OutputMode == "pi_json" && stdoutStr != "" {
 		parsed := parsePiJSONL(stdoutStr)
 		usage = &parsed.Usage
+		piStopReason = parsed.StopReason
+		piErrorMessage = parsed.ErrorMessage
 		stdoutStr = parsed.Text
 	}
 
@@ -270,6 +274,9 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 	// false positives from raw event metadata. For failures/timeouts, keep raw
 	// transcript classification so transport/provider errors are detected.
 	classifyInput := stdoutStr
+	if hc.OutputMode == "pi_json" && piErrorMessage != "" {
+		classifyInput = piErrorMessage
+	}
 	if hc.OutputMode == "pi_json" && exitCode != 0 {
 		classifyInput = rawStdout
 	}
@@ -280,6 +287,26 @@ func execHarness(hc *config.HarnessConfig, prompt, repoPath string, extraVars ma
 
 	if status == OutcomeSuccess && fc != FailureNone {
 		status = OutcomeRetryableFailure
+	}
+	if status == OutcomeSuccess && hc.OutputMode == "pi_json" && piStopReason == "error" {
+		status = OutcomeRetryableFailure
+		if fc == FailureNone {
+			if piErrorMessage != "" {
+				fc = classifyFailure(piErrorMessage, 1, false)
+			} else {
+				fc = FailureInvocation
+			}
+		}
+	}
+	if hc.OutputMode == "pi_json" && piErrorMessage != "" {
+		if stderrStr != "" && !strings.HasSuffix(stderrStr, "\n") {
+			stderrStr += "\n"
+		}
+		if stderrStr != "" {
+			stderrStr += "pi error: " + piErrorMessage
+		} else {
+			stderrStr = "pi error: " + piErrorMessage
+		}
 	}
 
 	return &ExecResult{

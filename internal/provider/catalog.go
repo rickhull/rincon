@@ -22,6 +22,11 @@ type Model struct {
 	CostOutput     float64
 	CostCacheRead  float64
 	CostCacheWrite float64
+	// Raw model-parameter/capability signals surfaced by pi model catalog.
+	SupportedParameters     []string
+	HasCompat               bool
+	SupportsReasoningEffort bool
+	ThinkingFormat          string
 }
 
 // Provider holds all metadata for a rincon provider, merged from the

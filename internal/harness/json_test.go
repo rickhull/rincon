@@ -57,6 +57,12 @@ func TestParsePiJSONLError(t *testing.T) {
 	if r.Text != "" {
 		t.Errorf("Text = %q, want empty", r.Text)
 	}
+	if r.StopReason != "error" {
+		t.Errorf("StopReason = %q, want error", r.StopReason)
+	}
+	if r.ErrorMessage != "429 rate limited" {
+		t.Errorf("ErrorMessage = %q, want 429 rate limited", r.ErrorMessage)
+	}
 	if r.Usage.TotalTokens != 0 {
 		t.Errorf("TotalTokens = %d, want 0 on error", r.Usage.TotalTokens)
 	}

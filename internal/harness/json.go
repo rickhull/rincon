@@ -21,8 +21,10 @@ type PiUsage struct {
 
 // piJSONLResult holds the parsed result from a pi --mode json stream.
 type piJSONLResult struct {
-	Text  string
-	Usage PiUsage
+	Text         string
+	Usage        PiUsage
+	StopReason   string
+	ErrorMessage string
 }
 
 // piEvent is a shallow decode of one JSONL line from pi --mode json.
@@ -30,8 +32,10 @@ type piJSONLResult struct {
 type piEvent struct {
 	Type    string `json:"type"`
 	Message struct {
-		Role    string `json:"role"`
-		Content []struct {
+		Role         string `json:"role"`
+		StopReason   string `json:"stopReason"`
+		ErrorMessage string `json:"errorMessage"`
+		Content      []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
@@ -106,6 +110,8 @@ func parsePiJSONL(stdout string) piJSONLResult {
 		CostCacheWrite: source.Message.Usage.Cost.CacheWrite,
 		CostTotal:      source.Message.Usage.Cost.Total,
 	}
+	result.StopReason = source.Message.StopReason
+	result.ErrorMessage = source.Message.ErrorMessage
 
 	// Extract text from content blocks, filtering for type "text"
 	// and skipping empty strings (thinking content uses type "thinking").

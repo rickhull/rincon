@@ -193,12 +193,18 @@ func RunDoCalibrated(cfg *cli.Config, outWriter io.Writer, pred *calibration.Pre
 			return &outcome, err
 		}
 		msg := fmt.Sprintf(
-			"harness %s returned empty output for %s (failure_class=%s, outcome=%s)",
-			hc.Command, entry.Name, outcome.FailureClass, outcomePath,
+			"harness %s returned empty output for %s (failure_class=%s, outcome=%s, provider=%s, model=%s, duration=%.2fs, exit_code=%d)",
+			hc.Command, entry.Name, outcome.FailureClass, outcomePath, route.Provider, route.Model, outcome.DurationSeconds, outcome.ExitCode,
 		)
 		if stderrStr != "" {
 			msg += "\nstderr tail:\n" + summarizeForError(stderrStr, 1200)
+		} else {
+			msg += "\nstderr tail:\n(none)"
 		}
+		if strings.TrimSpace(outcome.Summary) == "" {
+			msg += "\nstdout tail:\n(none)"
+		}
+		msg += "\nhint: provider/model route may be unsupported for this account tier or harness API path even when the harness exits 0"
 		return &outcome, cli.FatalEmptyOutput.With(msg)
 	}
 

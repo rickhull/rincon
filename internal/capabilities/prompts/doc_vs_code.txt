@@ -3,10 +3,21 @@ both files with your tools and find drift between them: claims in the doc
 that the code does not back up, or behavior in the code that the doc
 misrepresents.
 
+Scope constraints (strict):
+- Analyze only the two provided files.
+- Do not scan the wider repo.
+- Only if the doc explicitly references another symbol/file, you may do one
+  existence check (single lookup) and then stop.
+- If the two files are too large, prioritize the most behavior-bearing sections
+  and report partial coverage.
+
 Produce a markdown report:
 
 ## Summary
 One short paragraph: are they aligned, or is there drift?
+
+Recommendation: create_issue|no_issue
+Finding count: N
 
 ## Drift
 For each mismatch:
@@ -18,6 +29,11 @@ Optional. Concrete edits to bring the doc in line with the code, if that is the 
 Rules:
 - Do not flag stylistic differences (the doc using prose, the code using identifiers). Only flag substantive mismatches.
 - If the doc references a symbol or file that does not exist in the code, that is drift.
-- If you find no drift, say so in Summary and leave the other sections empty.
+- Maximum 5 findings.
+- If you find no drift: set `Recommendation: no_issue`, `Finding count: 0`,
+  and leave Drift/Suggested doc updates empty.
+- If you find drift: set `Recommendation: create_issue`, set `Finding count`
+  accordingly, and include only concrete mismatches.
+- Never return empty output.
 
 The file paths follow.

@@ -148,3 +148,16 @@ func TestCatalogModelFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogRicherCapabilities(t *testing.T) {
+	m, ok := LookupModel("moonshotai", "kimi-k2-thinking")
+	if !ok {
+		t.Fatal("LookupModel(moonshotai, kimi-k2-thinking) not found")
+	}
+	if !m.HasCompat {
+		t.Fatal("kimi-k2-thinking expected compat metadata")
+	}
+	if m.SupportsReasoningEffort {
+		t.Fatal("kimi-k2-thinking supports_reasoning_effort = true, want false")
+	}
+}

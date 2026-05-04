@@ -176,6 +176,68 @@ Recommended Rincon distinction:
 - `capacity failure` — valid route, transient upstream shortage
 - `quota failure` — valid route, but consumption limit reached
 
+## Reasoning vs Thinking
+
+These terms are related but not interchangeable in Rincon.
+
+### Reasoning
+
+`reasoning` is a coarse model trait: the model is generally oriented toward
+multi-step problem solving.
+
+In Rincon, this is a broad capability signal used for filtering and ranking
+candidate models. It is not enough to construct provider-specific request
+parameters on its own.
+
+### Thinking
+
+`thinking` is typically a provider-specific product or API surface for exposing
+or controlling reasoning behavior.
+
+Depending on provider, thinking can mean:
+
+- a specialized model variant
+- a mode toggle
+- a specific output/trace format
+- provider-defined behavior that is not directly comparable across providers
+
+In Rincon, thinking should be treated as contract-level behavior, not as a
+synonym for reasoning.
+
+### Reasoning Effort
+
+`reasoning_effort` (or equivalent) is a request-time control parameter for
+how much reasoning budget the model should spend.
+
+Important: `reasoning=true` does not imply `reasoning_effort` is supported.
+Support is provider+model specific and must be gated by explicit metadata or
+runtime contract checks.
+
+### Thinking Levels / Effort Levels
+
+Terms like `low`, `medium`, `high`, or provider-specific level names represent
+control values for reasoning/thinking budget. These are not universal enums.
+
+In Rincon, levels should be treated as:
+
+- provider-specific value sets
+- model-scoped support
+- subject to validation errors when sent to unsupported models
+
+### Rincon usage rules
+
+- Use `reasoning` for coarse capability selection only.
+- Use explicit contract fields for request construction:
+  - `SupportsReasoningEffort`
+  - `ThinkingFormat`
+  - `SupportedParameters`
+  - `HasCompat`
+- If support is unknown, prefer conservative behavior:
+  - omit optional reasoning controls, or
+  - run explicit probe/playtest first
+- Classify unsupported-parameter responses as contract failures, not capacity
+  failures.
+
 ## Label
 
 A `label` is a public Rincon tag attached using native forge or CLI features
