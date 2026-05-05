@@ -192,3 +192,23 @@ Planning entry points: `docs/STAIRCASE_MODEL.md` (planning method),
 `docs/planning/STAIRCASE.md` (active roadmap), `docs/planning/GATEWAY_PIVOT.md`
 (provider/gateway/service pivot), and `docs/planning/VISION.md` (north-star
 product shape).
+
+## Agent Files
+
+Agent-instruction files (the "read this first" rules that coding agents pick up
+when they enter the repo) are deliberately consolidated into a single canonical
+file: **`AGENTS.md`**.
+
+- `AGENTS.md` is the de facto cross-vendor standard and is read natively by
+  Codex and by Claude Code (Claude Code falls back to `AGENTS.md` when no
+  `CLAUDE.md` is present).
+- `GEMINI.md` is a symlink to `AGENTS.md` so Gemini CLI works out-of-the-box
+  without requiring per-user configuration to point it at `AGENTS.md`.
+
+The contents of `AGENTS.md` are intentionally narrow: only operational rules
+for *how* an agent should work in this repo (planning cadence, README
+discovery, backwards-compatibility policy). Project guidelines, architecture,
+and workflow documentation belong in `docs/` and the per-directory `README.md`
+files — not in agent files. This keeps `AGENTS.md` short, keeps project docs
+authoritative, and avoids the drift that comes from duplicating substantive
+content across both.

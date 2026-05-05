@@ -30,14 +30,6 @@ default: build::default test::default
 # Remove build artifacts.
 clean: build::clean
 
-# DEPRECATED: use git clean/smudge filters instead (no-op kept for muscle memory).
-fmt:
-  @echo 'rincon: fmt is deprecated; tabs/spaces are managed by git clean/smudge filters'
-
-# DEPRECATED: use git clean/smudge filters instead (no-op kept for muscle memory).
-fmt-space:
-  @echo 'rincon: fmt-space is deprecated; tabs/spaces are managed by git clean/smudge filters'
-
 # Run one bounded agent task against a repository.
 run: build::default
   rincon run repo=rickhull/envfile task=task_cwd_list.txt mode=dev
