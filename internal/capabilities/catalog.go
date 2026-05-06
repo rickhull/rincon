@@ -100,7 +100,7 @@ var Catalog = []Entry{
 		Summary:            "List spelling and grammar issues in a doc.",
 	},
 	{
-		Name: "doc_vs_code", Tier: TierA, Input: InputFiles, Output: OutputReport,
+		Name: "doc_vs_code", Tier: TierA, Input: InputFile, Output: OutputReport,
 		Priority: []string{"pi-nav", "pi", "gemini", "codex", "claude"},
 		Summary:  "Find drift between a doc and a referenced code file.",
 	},

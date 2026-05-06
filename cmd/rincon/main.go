@@ -940,7 +940,10 @@ func runReachability(cfg *cli.Config, enc *json.Encoder) int {
 }
 
 func runTick(cfg *cli.Config, _ *json.Encoder) int {
-	rc, _ := cfg.RinconConfig.(*config.RinconConfig)
+	rc, ok := cfg.RinconConfig.(*config.RinconConfig)
+	if !ok {
+		return fail(cli.FatalUnavailable.With("missing or invalid rincon config"))
+	}
 	slots := route.SlotByOrder(rc)
 
 	if cfg.DryRun == 1 {

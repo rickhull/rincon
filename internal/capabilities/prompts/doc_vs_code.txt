@@ -1,34 +1,38 @@
-Below you are given a documentation file path and a code file path. Open
-both files with your tools and find drift between them: claims in the doc
-that the code does not back up, or behavior in the code that the doc
-misrepresents.
+Below you are given a documentation file path. Open the doc file with
+your file tools, read it, and find any references to code files,
+symbols, APIs, or behavior. For each reference you find, trace the
+corresponding code and check for drift between what the doc claims
+and what the code actually does.
 
 Scope constraints (strict):
-- Analyze only the two provided files.
-- Do not scan the wider repo.
-- Only if the doc explicitly references another symbol/file, you may do one
-  existence check (single lookup) and then stop.
-- If the two files are too large, prioritize the most behavior-bearing sections
-  and report partial coverage.
+- Start by reading only the provided doc file.
+- For each code reference found in the doc, do one lookup to check
+  the referenced code. Do not scan the wider repo beyond these lookups.
+- If the doc file is large, prioritize the most behavior-bearing
+  sections and report partial coverage.
 
 Produce a markdown report:
 
 ## Summary
-One short paragraph: are they aligned, or is there drift?
+One short paragraph: are doc and code aligned, or is there drift?
 
 Recommendation: create_issue|no_issue
 Finding count: N
 
 ## Drift
 For each mismatch:
-- **<short title>** — quote the doc claim (with line number), then quote or describe the code reality (with file:line). One sentence on which side is wrong, if you can tell.
+- **<short title>** — quote the doc claim (with line number if possible),
+  then quote or describe the code reality (with file:line). One sentence
+  on which side is wrong, if you can tell.
 
 ## Suggested doc updates
-Optional. Concrete edits to bring the doc in line with the code, if that is the right direction. Skip if the code should change instead.
+Optional. Concrete edits to bring the doc in line with the code, if that
+is the right direction. Skip if the code should change instead.
 
 Rules:
-- Do not flag stylistic differences (the doc using prose, the code using identifiers). Only flag substantive mismatches.
-- If the doc references a symbol or file that does not exist in the code, that is drift.
+- Do not flag stylistic differences (the doc using prose, the code using
+  identifiers). Only flag substantive mismatches.
+- If the doc references a symbol or file that does not exist, that is drift.
 - Maximum 5 findings.
 - If you find no drift: set `Recommendation: no_issue`, `Finding count: 0`,
   and leave Drift/Suggested doc updates empty.
@@ -36,4 +40,4 @@ Rules:
   accordingly, and include only concrete mismatches.
 - Never return empty output.
 
-The file paths follow.
+The file path follows.

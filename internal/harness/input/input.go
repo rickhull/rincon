@@ -36,7 +36,11 @@ func Prepare(kind capabilities.InputKind, cfg *cli.Config, repoPath string) (Pre
 		if cfg.File == "" {
 			return Prepared{}, cli.FatalMissing.With("file=PATH")
 		}
-		data, err := os.ReadFile(cfg.File)
+		filePath := cfg.File
+		if !filepath.IsAbs(filePath) {
+			filePath = filepath.Join(repoPath, filePath)
+		}
+		data, err := os.ReadFile(filePath)
 		if err != nil {
 			return Prepared{}, cli.FatalNotFound.With(fmt.Sprintf("file=%s: %v", cfg.File, err))
 		}
